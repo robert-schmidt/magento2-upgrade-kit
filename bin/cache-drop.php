@@ -6,7 +6,8 @@
  * After a composer update the config cache still holds the old version's DI configuration; in developer mode
  * bin/magento then cannot start ("Cannot instantiate interface ..."), so cache:flush cannot be used to get out of it.
  * Removes var/cache and var/page_cache, and sends FLUSHDB to the database of every Redis/Valkey cache frontend in
- * app/etc/env.php (what cache:flush does). Session and other databases are not touched. No PHP extension needed.
+ * app/etc/env.php. A database that the sessions use as well loses its cache keys (zc:*) only. Other databases are not
+ * touched. No PHP extension needed.
  */
 $root = rtrim($argv[1] ?? '', '/');
 $env = $root !== '' ? @include "$root/app/etc/env.php" : null;
@@ -26,6 +27,8 @@ $say = function ($s, string ...$a): string { // one command in the Redis protoco
 };
 $rc = 0;
 $done = [];
+$host = fn ($v): string => strtolower((string)preg_replace('#^[a-z]+://#i', '', (string)$v));
+$sess = ($env['session']['save'] ?? '') === 'redis' ? (array)($env['session']['redis'] ?? []) : [];
 foreach ($env['cache']['frontend'] ?? [] as $name => $f) {
     $o = $f['backend_options'] ?? [];
     if (empty($o['server']) || !preg_match('/redis|valkey/i', (string)($f['backend'] ?? ''))) {
@@ -38,6 +41,7 @@ foreach ($env['cache']['frontend'] ?? [] as $name => $f) {
         continue;
     }
     $done["$url/$db"] = true;
+    $shared = $sess && $host($sess['host'] ?? '') === $host($srv) && (int)($sess['port'] ?? 6379) === (int)($o['port'] ?? 6379) && (int)($sess['database'] ?? 0) === (int)$db;
     $s = @stream_socket_client($url, $errno, $err, 5);
     $r = '-no connection: ' . $err;
     if ($s) {
@@ -47,10 +51,11 @@ foreach ($env['cache']['frontend'] ?? [] as $name => $f) {
             $r = empty($o['username']) ? $say($s, 'AUTH', (string)$o['password']) : $say($s, 'AUTH', (string)$o['username'], (string)$o['password']);
         }
         $r = $r === '+OK' ? $say($s, 'SELECT', $db) : $r;
-        $r = $r === '+OK' ? $say($s, 'FLUSHDB') : $r;
+        // ponytail: KEYS in one script blocks the server while it runs: fine for a dev database, not for a big shared one
+        $r = $r !== '+OK' ? $r : (!$shared ? $say($s, 'FLUSHDB') : $say($s, 'EVAL', "for _, k in ipairs(redis.call('KEYS', 'zc:*')) do redis.call('UNLINK', k) end return redis.status_reply('OK')", '0'));
         fclose($s);
     }
-    echo "cache frontend $name: database $db on $srv: " . ($r === '+OK' ? 'emptied' : 'NOT emptied (' . ltrim($r, '-') . ')') . "\n";
+    echo "cache frontend $name: database $db on $srv: " . ($r === '+OK' ? ($shared ? 'the sessions are in it too: cache keys (zc:*) removed' : 'emptied') : 'NOT emptied (' . ltrim($r, '-') . ')') . "\n";
     $rc |= (int)($r !== '+OK');
 }
 exit($rc);

@@ -61,13 +61,15 @@ need_composer() {
 # RESUME=1 means composer.json already requires the target because an earlier run of this step stopped half-way
 # (e.g. composer update failed and the blockers are being fixed in composer.json). The snapshot of that run
 # (vendor_orig/.kit-base) names the base; the clean-tree check and composer-sync are skipped, the rest runs again.
+# The base is the release before, or an earlier patch level of the target's own release (2.4.9 -> 2.4.9-p1).
 step_prepare() {  # <base release line, e.g. 2.4.7> <target tag>
-  local line="$1" target="$2" cur
+  local line="$1" target="$2" cur own
+  own="$(release_line "$target")"
   cur="$(meta_version)"
   RESUME=0
   if [[ "$cur" == "$target" ]]; then
     BASE="$(cat vendor_orig/.kit-base 2>/dev/null || true)"
-    if [[ "$(release_line "$BASE")" != "$line" ]]; then
+    if [[ "$(release_line "$BASE")" != "$line" && ( "$(release_line "$BASE")" != "$own" || "$BASE" == "$target" ) ]]; then
       echo "composer.json already requires $target, but vendor_orig/.kit-base does not name a $line-x base from an earlier run of this step:" >&2
       echo "  nothing to resume. Put composer.json/composer.lock back to the $line-x versions, run '$COMPOSER_BIN install', then run this step." >&2
       exit 1
@@ -77,8 +79,8 @@ step_prepare() {  # <base release line, e.g. 2.4.7> <target tag>
     echo "the clean-tree check and composer-sync are skipped; composer update and everything after it run again"
   else
     need_clean
-    if [[ "$(release_line "$cur")" != "$line" ]]; then
-      echo "expected magento $line or $line-pN in composer.json, found '${cur:-none}'" >&2
+    if [[ "$(release_line "$cur")" != "$line" && "$(release_line "$cur")" != "$own" ]]; then
+      echo "expected magento $line, $line-pN or another patch level of $own in composer.json, found '${cur:-none}'" >&2
       exit 1
     fi
     BASE="$cur"

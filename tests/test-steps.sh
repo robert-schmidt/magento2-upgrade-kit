@@ -119,6 +119,43 @@ mkdir -p "$ROOT/vendor_orig" && echo 2.4.7-p10 > "$ROOT/vendor_orig/.kit-base"
 out="$(lib 'step_prepare 2.4.7 2.4.8-p5; echo "R=$RESUME B=$BASE"')"
 expect "composer.json at the target + snapshot of a 2.4.7 base: resume" "$([[ $out == *"R=1 B=2.4.7-p10"* ]] && echo 1 || echo 0)" "$out"
 rm -rf "$ROOT/vendor_orig"
+# a newer patch level of the release composer.json already has: a base too, and resumable
+root_json 2.4.9
+out="$(lib 'step_prepare 2.4.8 2.4.9-p1; echo "R=$RESUME B=$BASE"')"
+expect "step 30 gate accepts 2.4.9 as the base of 2.4.9-p1" "$([[ $out == *"R=0 B=2.4.9"* ]] && echo 1 || echo 0)" "$out"
+root_json 2.4.9-p1
+mkdir -p "$ROOT/vendor_orig" && echo 2.4.9 > "$ROOT/vendor_orig/.kit-base"
+out="$(lib 'step_prepare 2.4.8 2.4.9-p1; echo "R=$RESUME B=$BASE"')"
+expect "composer.json at 2.4.9-p1 + snapshot of 2.4.9: resume" "$([[ $out == *"R=1 B=2.4.9"* ]] && echo 1 || echo 0)" "$out"
+echo 2.4.9-p1 > "$ROOT/vendor_orig/.kit-base"
+out="$(lib 'step_prepare 2.4.8 2.4.9-p1; echo reached')"; rc=$?
+expect "a snapshot of the target itself is not a base" "$([[ $rc != 0 && $out == *"nothing to resume"* ]] && echo 1 || echo 0)" "$out"
+rm -rf "$ROOT/vendor_orig"
+root_json 2.4.7-p10
+out="$(lib 'step_prepare 2.4.8 2.4.9; echo reached')"; rc=$?
+expect "step 30 gate still refuses 2.4.7-p10" "$([[ $rc != 0 && $out != *reached* ]] && echo 1 || echo 0)" "$out"
+
+# --- the cache drop never sends FLUSHDB to a database the sessions are in (a stand-in server records the commands)
+D="$(mktemp -d)"; mkdir -p "$D/root/app/etc"
+cat > "$D/srv.php" <<'PHP'
+<?php
+$s = stream_socket_server('tcp://127.0.0.1:0'); file_put_contents($argv[1] . '/port', explode(':', stream_socket_get_name($s, false))[1]);
+while ($c = @stream_socket_accept($s, 5)) {
+    while (($l = fgets($c)) !== false) {
+        if ($l[0] === '*') { $a = []; for ($i = (int)substr($l, 1); $i > 0; $i--) { fgets($c); $a[] = rtrim((string)fgets($c)); }
+            file_put_contents($argv[1] . '/log', $a[0] . ' ' . ($a[1] ?? '') . "\n", FILE_APPEND); fwrite($c, "+OK\r\n"); }
+    }
+}
+PHP
+php "$D/srv.php" "$D" & SRV=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -s "$D/port" ]] && break; sleep 0.2; done
+for sdb in 0 1; do
+  printf "<?php return ['session' => ['save' => 'redis', 'redis' => ['host' => 'tcp://127.0.0.1', 'port' => %s, 'database' => %s]],\n 'cache' => ['frontend' => ['default' => ['backend' => 'Acme\\\\Redis', 'backend_options' => ['server' => '127.0.0.1', 'port' => %s, 'database' => '0']]]]];\n" "$(cat "$D/port")" "$sdb" "$(cat "$D/port")" > "$D/root/app/etc/env.php"
+  : > "$D/log"; out="$(php "$KIT/bin/cache-drop.php" "$D/root" 2>&1)"; rc=$?
+  if [[ $sdb == 0 ]]; then expect "cache drop on the sessions' database: cache keys only, no FLUSHDB" "$([[ $rc == 0 && $out == *"cache keys"* ]] && grep -q '^EVAL' "$D/log" && ! grep -q FLUSHDB "$D/log" && echo 1 || echo 0)" "$out $(cat "$D/log")"
+  else expect "cache drop on a database of its own: FLUSHDB" "$([[ $rc == 0 && $out == *emptied* ]] && grep -q '^FLUSHDB' "$D/log" && echo 1 || echo 0)" "$out $(cat "$D/log")"; fi
+done
+kill $SRV 2>/dev/null; rm -rf "$D"
 
 # --- F10: the vendor snapshot is taken once per base, never from an updated vendor
 root_json 2.4.7-p10; installed 2.4.7-p10; lock "$ROOT/composer.lock" 2.4.7-p10 1.4.0
