@@ -4,7 +4,8 @@
  *   php config-php.php <magento-root> [--dry-run]
  *  - finds modules by walking every registration.php under vendor/, app/, lib/, setup/ (any depth, test fixtures
  *    skipped) plus the registration.php files in the root composer.json autoload.files
- *  - writes every NEW module explicitly: 1, or 0 when a module it depends on (<sequence>) is disabled.
+ *  - writes every NEW module explicitly: 1, or 0 when a module it depends on (<sequence> in module.xml, or a module its
+ *    composer.json requires) is disabled.
  *    `setup:upgrade --keep-generated` does not create tables for modules that are new at upgrade time
  *    (magento/magento2#41867), and on multi-instance deployments only the instance that ran setup:upgrade would
  *    have them enabled: config.php has to be complete before the image is built.
@@ -50,11 +51,20 @@ $autoloadRegs = array_map(fn($f) => "$root/$f", array_filter((array)($composer['
 $found = findModules(array_merge(array_filter(["$root/vendor", "$root/app", "$root/lib", "$root/setup"], 'is_dir'), $autoloadRegs));
 if (count($found) < 100) { fwrite(STDERR, "found only " . count($found) . " modules: is vendor/ installed?\n"); exit(1); }
 
-$deps = [];
+// A module depends on what its module.xml <sequence> names AND on the modules its composer.json requires: Magento's own
+// module:enable refuses a module whose required module is disabled, and a module without a <sequence> can still have a
+// plugin that needs a class of the required one (2.4.8 Commerce: Magento_WebapiRestGws requires Magento_AdminGws; enabled
+// next to a disabled Magento_AdminGws every REST request ends in "Cannot instantiate interface").
+$deps = []; $pkg = []; $req = [];
 foreach ($found as $name => $dir) {
     $x = is_file("$dir/etc/module.xml") ? @simplexml_load_file("$dir/etc/module.xml") : false;
     $deps[$name] = [];
     if ($x && isset($x->module)) foreach ($x->module->sequence->module ?? [] as $s) $deps[$name][] = (string)$s['name'];
+    $c = is_file("$dir/composer.json") ? json_decode((string)file_get_contents("$dir/composer.json"), true) : null;
+    if (is_array($c) && isset($c['name'])) { $pkg[$c['name']] = $name; $req[$name] = array_keys((array)($c['require'] ?? [])); }
+}
+foreach ($req as $name => $packages) {
+    foreach ($packages as $p) if (isset($pkg[$p]) && $pkg[$p] !== $name && !in_array($pkg[$p], $deps[$name], true)) $deps[$name][] = $pkg[$p];
 }
 
 // removal: only modules that composer took away (in the pre-update snapshot, nowhere now)

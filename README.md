@@ -357,7 +357,12 @@ comes from (each one costs a round trip per `composer update`), naming them only
 
 **How `config-php.php` works.** It finds modules by walking every `registration.php` under `vendor/`, `app/`, `lib/`
 and `setup/` (any depth, test fixtures skipped) plus those in the root `composer.json` `autoload.files`. Every **new**
-module is written explicitly: `1`, or `0` when a module it depends on (`<sequence>`) is disabled.
+module is written explicitly: `1`, or `0` when a module it depends on is disabled. "Depends on" is the `<sequence>` in
+its `module.xml` and the modules its `composer.json` requires, the rule Magento's own `module:enable` applies. A module
+without a `<sequence>` can still carry a plugin that needs a class of a required module: 2.4.8 Commerce adds
+`Magento_WebapiRestGws`, which requires `Magento_AdminGws`; enabled next to a disabled `Magento_AdminGws`, the CLI, the
+compile and `setup:upgrade` all pass and every REST request ends in `Cannot instantiate interface`. After the step,
+send one request to each web entry point you serve (storefront, REST, GraphQL, admin) before you call it done.
 `setup:upgrade --keep-generated` does not create tables for modules that are new at upgrade time
 (magento/magento2#41867), and on multi-instance deployments only the instance that ran `setup:upgrade` would have them
 enabled, so `config.php` has to be complete before the image is built. A module is removed only when it was registered

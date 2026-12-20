@@ -204,6 +204,20 @@ exec('rm -rf ' . escapeshellarg("$tmp/m/vendor_orig"));
 [$out] = run("$cp --dry-run");
 $ok(str_contains($out, 'keep    Acme_Ghost (not found on disk, not proven gone: no vendor_orig/ snapshot; left as is)'), 'without vendor_orig/ nothing is removed');
 
+// a new module without a <sequence> whose composer.json requires a disabled module is written as 0
+$reg = fn(string $m) => "<?php\n\\Magento\\Framework\\Component\\ComponentRegistrar::register(\\Magento\\Framework\\Component\\ComponentRegistrar::MODULE, '$m', __DIR__);\n";
+foreach (['off' => [], 'needs-off' => ['acme/module-off' => '*', 'php' => '*'], 'needs-on' => ['acme/module-unknown' => '*']] as $d => $require) {
+    @mkdir("$tmp/m/vendor/acme/module-$d", 0777, true);
+    file_put_contents("$tmp/m/vendor/acme/module-$d/registration.php", $reg('Acme_' . str_replace(' ', '', ucwords(str_replace('-', ' ', $d)))));
+    file_put_contents("$tmp/m/vendor/acme/module-$d/composer.json", json_encode(['name' => "acme/module-$d", 'require' => $require]));
+}
+$cfg = load("$tmp/m/app/etc/config.php");
+$cfg['modules']['Acme_Off'] = 0;
+file_put_contents("$tmp/m/app/etc/config.php", "<?php\nreturn " . var_export($cfg, true) . ";\n");
+[$out] = run("$cp --dry-run");
+$ok(str_contains($out, 'add     Acme_NeedsOff => 0 (depends on disabled Acme_Off)') && str_contains($out, 'add     Acme_NeedsOn => 1 (new)'),
+    'a new module whose composer.json requires a disabled module is added as 0');
+
 exec('rm -rf ' . escapeshellarg($tmp));
 echo $fail ? "\n$fail FAILED\n" : "\nall infra checks passed\n";
 exit($fail ? 1 : 0);
