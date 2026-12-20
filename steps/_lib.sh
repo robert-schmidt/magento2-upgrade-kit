@@ -94,13 +94,16 @@ step_prepare() {  # <base release line, e.g. 2.4.7> <target tag>
   need_composer
 }
 
+# the magento2 git-root composer.json of a tag: the kit's data/, else the copy composer-sync.php downloaded into TOOLS_DIR
+root_json() { local f="$KIT/data/magento2-root-$1.json"; [[ -f $f ]] || f="$TOOLS_DIR/magento2-root-$1.json"; printf %s "$f"; }
+
 # vendor dirs of packages the project added on top of Magento (lint them too: their deprecations throw under Magento as well)
 project_vendor_dirs() {
   php -r '
     $c = json_decode(file_get_contents("composer.json"), true);
     $root = json_decode(file_get_contents($argv[1]), true);
     foreach ($c["require"] as $p => $_) if (!isset($root["require"][$p]) && str_contains($p, "/") && !str_starts_with($p, "magento/") && is_dir("vendor/$p")) echo "vendor/$p ";
-  ' "$KIT/data/magento2-root-$(meta_version).json" 2>/dev/null || true
+  ' "$(root_json "$(meta_version)")" 2>/dev/null || true
 }
 
 # keep vendor_orig out of git without touching .gitignore
@@ -361,11 +364,11 @@ report_major_jumps() {  # <target> <pre-update composer.lock>
         if (!str_contains($p, "/") || str_starts_with($p, "magento/") || isset($r["require"][$p]) || isset($r["require-dev"][$p])) continue;
         if (isset($a[$p], $b[$p]) && $major($a[$p]) !== $major($b[$p])) echo "  [$s] $p: {$a[$p]} -> {$b[$p]}  (constraint \"$want\")\n";
     }
-  ' "$2" "$KIT/data/magento2-root-$1.json" > "$out"
+  ' "$2" "$(root_json "$1")" > "$out"
   if [[ -s $out ]]; then
     printf '\n\033[1;33m!! WARN: project packages moved to a new MAJOR version in this update (not required by Magento %s):\033[0m\n' "$1"
     cat "$out"
-    [[ -f "$KIT/data/magento2-root-$1.json" ]] || echo "   (the kit has no data/magento2-root-$1.json: this list also names packages that Magento $1 itself moved)"
+    [[ -f "$(root_json "$1")" ]] || echo "   (the kit has no data/magento2-root-$1.json: this list also names packages that Magento $1 itself moved)"
     echo "   Pin each one to its old major in composer.json (e.g. \"^1.2\") and re-run this step, or read their changelogs. List: $out"
     echo "   A removed class in one of them stops setup:di:compile at the first use; a loose constraint (\"*\") is how they got here."
   fi

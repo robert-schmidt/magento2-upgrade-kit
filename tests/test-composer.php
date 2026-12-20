@@ -104,6 +104,20 @@ $p1 = json_decode(file_get_contents("$tmp/p1/composer.json"), true);
 check($rc === 0 && ($p1['require']['dompdf/dompdf'] ?? null) === $expected && str_contains($out, '(data/overrides-2.4.9.json)'), "F23 2.4.9-p1 uses overrides-2.4.9.json (dompdf $expected)", $out);
 check(($p1['version'] ?? null) === '2.4.9-p1' && str_contains($out, 'set     version: 2.4.8 -> 2.4.9-p1'), 'existing "version" of the base release follows the target, with a set line', $out);
 check(!array_key_exists('require-dev', $p1), 'no require-dev section added');
+
+// --- a level the kit ships no root file for: the copy in TOOLS_DIR is used and nothing is written into the kit
+// (the kit directory may be files committed in a project: a download there is an untracked file in that project)
+$k3 = "$tmp/kit3";
+copyTree("$kit/bin", "$k3/bin");
+copyTree("$kit/data", "$k3/data");
+@mkdir("$tmp/tools3");
+copy("$kit/data/magento2-root-2.4.9.json", "$tmp/tools3/magento2-root-2.4.9-p7.json");
+copyTree("$fx/p1", "$tmp/p3");
+$before = scandir("$k3/data");
+putenv("TOOLS_DIR=$tmp/tools3");
+[$out, $rc] = sync($k3, "$tmp/p3/composer.json", '2.4.9-p7', '~8.5.0');
+putenv('TOOLS_DIR');
+check($rc === 0 && scandir("$k3/data") === $before && str_contains($out, '2.4.9-p7'), 'a root composer.json the kit does not ship is read from TOOLS_DIR; data/ is not written to', $out);
 // an override never lowers a constraint that already names a version at or above it
 copyTree("$fx/p1", "$tmp/p1new");
 $p1new = json_decode(file_get_contents("$tmp/p1new/composer.json"), true);

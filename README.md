@@ -367,7 +367,8 @@ the **magento/magento2 git-root** `composer.json`. That copy carries dozens of p
 packages, and `composer require-commerce` alone won't touch them.
 
 The script diffs the git-root `composer.json` of your current tag against the target tag. Those are shipped in `data/`,
-or fetched from GitHub (30 s timeout). Then, for every package in the `require` and `require-dev` sections the file has:
+or fetched from GitHub (30 s timeout) into `TOOLS_DIR`, never into the kit's own directory (which may be committed
+in your project). Then, for every package in the `require` and `require-dev` sections the file has:
 - In both tags: it takes the target's constraint, and tells you when that overrides one of your own pins.
 - Only in the base tag (Adobe dropped it, e.g. `laminas-mail`, `laminas-mime`): it removes the package only when your
   code provably doesn't use it. Every `.php`, `.phtml` and `.xml` file under `CUSTOM_PATHS` (symlinked module

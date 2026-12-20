@@ -38,10 +38,14 @@ function rootFor(string $tag): array
 {
     $local = __DIR__ . "/../data/magento2-root-$tag.json";
     if (!is_file($local)) {
-        $ctx = stream_context_create(['http' => ['timeout' => 30]]);
-        $json = @file_get_contents("https://raw.githubusercontent.com/magento/magento2/$tag/composer.json", false, $ctx);
-        if ($json === false) { fwrite(STDERR, "cannot get magento2 git root composer.json for $tag (put it in data/)\n"); exit(1); }
-        file_put_contents($local, $json);
+        $local = rtrim(getenv('TOOLS_DIR') ?: sys_get_temp_dir(), '/') . "/magento2-root-$tag.json";
+        if (!is_file($local)) {
+            $ctx = stream_context_create(['http' => ['timeout' => 30]]);
+            $json = @file_get_contents("https://raw.githubusercontent.com/magento/magento2/$tag/composer.json", false, $ctx);
+            if ($json === false) { fwrite(STDERR, "cannot get magento2 git root composer.json for $tag (put it in data/)\n"); exit(1); }
+            @mkdir(dirname($local), 0777, true);
+            file_put_contents($local, $json);
+        }
     }
     return json_decode(file_get_contents($local), true, flags: JSON_THROW_ON_ERROR);
 }
