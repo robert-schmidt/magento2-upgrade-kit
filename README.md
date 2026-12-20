@@ -790,8 +790,9 @@ fix it by hand.
   plugins and any build step that copies old TinyMCE or jQuery files over `lib/web`.
 - [ ] **Indexers.** 2.4.8 switches **all indexers to "Update by Schedule" on upgrade**. Check
   `bin/magento indexer:show-mode`, especially for custom indexers.
-- [ ] **utf8mb4.** Size the rebuild (preflight check 9), convert big tables ahead of time (§8), and deploy with
-  `GUARD_CHARSET=allow`. Replace `indexType="hash"` with `btree` in your `db_schema.xml` files (`db.schema.hash-index`).
+- [ ] **utf8mb4.** Size the rebuild (preflight check 9), read checks 10, 11 and 15 (index length, string foreign keys,
+  columns that are not `*_general_ci`: for those the conversion also changes how values compare), convert big tables
+  ahead of time (§8), and deploy with `GUARD_CHARSET=allow`. Replace `indexType="hash"` with `btree` in your `db_schema.xml` files (`db.schema.hash-index`).
 - [ ] **Connection charset.** `SET NAMES utf8` in `initStatements`, or a generator that writes it at every start, brings
   utf8mb3 back (`m248.db.set-names-utf8`, `REPORT initStatements` in the infra report).
 - [ ] **2FA.** `twofactorauth/google/otp_window` is replaced by `leeway` (e.g. `config:set twofactorauth/google/leeway 29`).

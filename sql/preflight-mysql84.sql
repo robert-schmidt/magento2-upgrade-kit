@@ -193,3 +193,16 @@ SET @s = IF((SELECT COUNT(*) FROM performance_schema.session_variables WHERE VAR
 PREPARE s FROM @s; EXECUTE s; DEALLOCATE PREPARE s;
 SELECT '14 session-restrict-fk-off' AS chk, IFNULL(MAX(VARIABLE_VALUE), 'n/a (not 8.4)') AS session_value_off_means_ok
 FROM performance_schema.session_variables WHERE VARIABLE_NAME = 'restrict_fk_on_non_standard_key';
+
+-- 15. String columns whose collation is not *_general_ci (for example *_bin, *_unicode_ci), with the unique keys they are in.
+--     why: 2.4.8 writes CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci into every MODIFY of a declared varchar/text
+--     column. For a general_ci column that changes the storage only; for these it also changes how values compare
+--     (case, accents), and a unique key over one can then collide (ERROR 1062 stops setup:upgrade at that table).
+SELECT '15 collation-not-general-ci' AS chk, c.TABLE_NAME, c.COLUMN_NAME, c.COLUMN_TYPE, c.COLLATION_NAME,
+       (SELECT GROUP_CONCAT(DISTINCT s.INDEX_NAME) FROM information_schema.STATISTICS s
+         WHERE s.TABLE_SCHEMA = c.TABLE_SCHEMA AND s.TABLE_NAME = c.TABLE_NAME AND s.COLUMN_NAME = c.COLUMN_NAME AND s.NON_UNIQUE = 0) AS unique_keys
+FROM information_schema.COLUMNS c
+JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME AND t.TABLE_TYPE = 'BASE TABLE'
+WHERE c.TABLE_SCHEMA = DATABASE() AND c.DATA_TYPE IN ('varchar', 'char', 'tinytext', 'text', 'mediumtext', 'longtext')
+  AND c.COLLATION_NAME NOT IN ('utf8mb3_general_ci', 'utf8_general_ci', 'utf8mb4_general_ci')
+ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION;

@@ -95,11 +95,11 @@ for ($i = 0, $n = strlen($sql); $i < $n; $i++) {  // split on ';' outside commen
     $cur .= $ch;
 }
 ok(trim($cur) === '', 'preflight: last statement is terminated');
-ok(count($stmts) === 28, 'preflight: 28 statements (' . count($stmts) . ')');
+ok(count($stmts) === 29, 'preflight: 29 statements (' . count($stmts) . ')');
 preg_match_all('/^-- (\d+)\. .+(?:\n--  .*)*/m', $sql, $m);
 $nums = array_map('intval', $m[1]);
-ok($nums === range(1, 14), 'preflight: headers numbered 1..14 (' . implode(',', $nums) . ')');
-ok(count(array_filter($m[0], fn($h) => (bool)preg_match('/\n--\s+why: /', $h))) === 14, "preflight: every header has a 'why:' line");
+ok($nums === range(1, 15), 'preflight: headers numbered 1..15 (' . implode(',', $nums) . ')');
+ok(count(array_filter($m[0], fn($h) => (bool)preg_match('/\n--\s+why: /', $h))) === 15, "preflight: every header has a 'why:' line");
 $firstCols = [];
 foreach ($stmts as $s) {
     if (preg_match('/^SELECT\b/i', $s)) {
@@ -110,7 +110,7 @@ foreach ($stmts as $s) {
         array_push($firstCols, ...array_map('intval', $c[1]));
     }
 }
-ok(array_values(array_unique($firstCols)) === range(1, 14), 'preflight: every check prints rows tagged with its number');
+ok(array_values(array_unique($firstCols)) === range(1, 15), 'preflight: every check prints rows tagged with its number');
 ok(!preg_match('/\b(INSERT|UPDATE|DELETE|REPLACE|ALTER|CREATE|DROP|TRUNCATE|GRANT|RENAME)\b\s+(INTO|TABLE|FROM|USER|IGNORE|\w+\s)/i',
     implode("\n", $stmts)), 'preflight: read-only (no DML/DDL)');
 
