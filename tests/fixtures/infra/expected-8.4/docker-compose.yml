@@ -1,0 +1,16 @@
+services:
+  web:
+    build: .
+    environment:
+      PHP_VERSION: "8.4"
+  db:
+    image: mysql:8.0-debian
+    command: mysqld --default-authentication-plugin=mysql_native_password
+    volumes:
+      - dbdata:/var/lib/mysql
+  fpm:
+    image: "php:8.4-fpm"
+  tools:
+    image: php:8.3.12-cli
+volumes:
+  dbdata:

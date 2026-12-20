@@ -36,8 +36,11 @@ if ($autoload = getenv('KIT_AUTOLOAD')) {
     $config->withAutoloadPaths([$autoload]);
 }
 
+// by file, not SetList::PHP_8x: Rector 2.9 dropped those constants, the set files are still there
+$phpSet = static fn (string $v): string => dirname((new ReflectionClass(SetList::class))->getFileName(), 4) . "/config/set/php$v.php";
+
 return match ($stage) {
     'safe'  => $config->withPhpVersion(PhpVersion::PHP_84)->withRules([ExplicitNullableParamTypeRector::class, AddEscapeArgumentRector::class]),
-    'php84' => $config->withPhpVersion(PhpVersion::PHP_84)->withSets([SetList::PHP_84]),
-    'php85' => $config->withPhpVersion(PhpVersion::PHP_85)->withSets([SetList::PHP_85]),
+    'php84' => $config->withPhpVersion(PhpVersion::PHP_84)->withSets([$phpSet('84')]),
+    'php85' => $config->withPhpVersion(PhpVersion::PHP_85)->withSets([$phpSet('85')]),
 };

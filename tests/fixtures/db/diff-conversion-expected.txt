@@ -1,0 +1,29 @@
+FAIL acme_compact: index ACME_COMPACT_NAME dropped: UNIQUE BTREE(name)
+FAIL acme_part: partitioning RANGE year(`created`): p2025 2026, pmax MAXVALUE => none
+FAIL acme_wide: check constraint ACME_WIDE_AMOUNT_CHK dropped: (`amount` >= 0)
+FAIL legacy_undeclared: content hash changed in column v with the same row count (1 rows)
+FAIL sequence_order_1: AUTO_INCREMENT went down 4 => 3 (ids can be reused)
+FAIL sequence_order_1: rows 3 => 2
+FAIL trigger acme_audit: dropped
+INFO acme_wide: index ACME_WIDE_ABCD renamed to ACME_WIDE_A_B_C_D, same definition BTREE(a,b,c,d)
+INFO store.code: charset utf8mb3/utf8mb3_general_ci => utf8mb4/utf8mb4_general_ci
+INFO trigger trg_catalog_product_entity_after_insert: dropped
+WARN acme_code.code: charset utf8mb3/utf8mb3_general_ci => utf8mb4/utf8mb4_general_ci
+WARN acme_code.label: charset utf8mb3/utf8mb3_general_ci => utf8mb4/utf8mb4_general_ci
+WARN acme_code: table collation utf8mb3_general_ci => utf8mb4_general_ci
+WARN acme_code_ref.code: charset utf8mb3/utf8mb3_general_ci => utf8mb4/utf8mb4_general_ci
+WARN acme_code_ref: table collation utf8mb3_general_ci => utf8mb4_general_ci
+WARN acme_frontend_action.is_active: column added: smallint null=NO default=1 
+WARN acme_log.msg: charset utf8mb3/utf8mb3_general_ci => utf8mb4/utf8mb4_general_ci
+WARN catalog_product_entity.sku: charset utf8mb3/utf8mb3_general_ci => utf8mb4/utf8mb4_general_ci
+TABLE acme_code (custom Acme/Core): charset/collation only: table default utf8mb3_general_ci => utf8mb4_general_ci; columns code, label: utf8mb3/utf8mb3_general_ci => utf8mb4/utf8mb4_general_ci
+TABLE acme_code_ref (custom Acme/Core): charset/collation only: table default utf8mb3_general_ci => utf8mb4_general_ci; column code: utf8mb3/utf8mb3_general_ci => utf8mb4/utf8mb4_general_ci
+TABLE acme_compact (custom Acme/Core): STRUCTURE: index ACME_COMPACT_NAME dropped
+TABLE acme_frontend_action (custom Acme/Core): STRUCTURE: column is_active added
+TABLE acme_log (custom Acme/Core): charset/collation only: column msg: utf8mb3/utf8mb3_general_ci => utf8mb4/utf8mb4_general_ci
+TABLE acme_part (custom Acme/Core): STRUCTURE: partitioning changed
+TABLE acme_wide (custom Acme/Core): STRUCTURE: index ACME_WIDE_ABCD renamed to ACME_WIDE_A_B_C_D, check constraint ACME_WIDE_AMOUNT_CHK dropped
+TABLE catalog_product_entity (core Acme/Core): charset/collation only: column sku: utf8mb3/utf8mb3_general_ci => utf8mb4/utf8mb4_general_ci
+TABLE legacy_undeclared (custom packages/legacy): DATA: content hash changed in column v
+TABLE sequence_order_1 (sequence): DATA: AUTO_INCREMENT went down, rows 3 => 2
+==== FAIL 7  WARN 8  INFO 3  (10 of your tables changed)

@@ -1,0 +1,13 @@
+- name: php packages
+  apt:
+    name: [php8.5-cli, php8.5-opcache, php8.5-intl]
+- name: php packages 2
+  apt:
+    name: [ php8.5-opcache, php8.5-fpm ]
+- name: php packages 3
+  apt:
+    name: php8.5-opcache
+- name: php packages 4
+  shell: apt-get install -y php8.5-cli
+  environment:
+    PKGS: "php8.5-xml"

@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:ObjectManager/etc/config.xsd">
+    <!-- an EAV attribute definition, not a cache frontend: no cache rule may fire -->
+    <virtualType name="Acme\Catalog\Model\FlagsAttribute" type="Magento\Eav\Model\Entity\Attribute">
+        <arguments>
+            <argument name="data" xsi:type="array">
+                <item name="backend" xsi:type="string">Magento\Eav\Model\Entity\Attribute\Backend\ArrayBackend</item>
+                <item name="frontend" xsi:type="string">Acme\Catalog\Model\Attribute\Frontend\Flags</item>
+            </argument>
+        </arguments>
+    </virtualType>
+</config>

@@ -1,0 +1,6 @@
+FROM php:8.3-cli
+ENV PHP_VERSION 8.3
+COPY --from=composer:2.7 /usr/bin/composer /usr/bin/composer
+COPY --from=php:8.3-cli /usr/local/bin/docker-php-ext-install /usr/local/bin/
+RUN composer self-update 2.7.9
+RUN echo "zend_extension=opcache.so" > /usr/local/etc/php/conf.d/opcache.ini

@@ -1,0 +1,12 @@
+<?php
+class Params
+{
+    // optional-before-required, one line and multi-line
+    public function one(?Foo $a, $b) {}
+
+    public function two(
+        $x,
+        $c,
+        array $d
+    ) {}
+}

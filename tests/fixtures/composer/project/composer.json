@@ -1,0 +1,58 @@
+{
+    "name": "acme/shop",
+    "description": "composer-sync fixture: project template layout with dropped laminas packages",
+    "type": "project",
+    "license": [
+        "proprietary"
+    ],
+    "config": {
+        "allow-plugins": {},
+        "preferred-install": "dist",
+        "sort-packages": true,
+        "platform": {}
+    },
+    "repositories": [
+        {
+            "type": "composer",
+            "url": "https://repo.magento.com/"
+        },
+        {
+            "type": "composer",
+            "url": "https://user:secret@example.com/private"
+        },
+        {
+            "type": "vcs",
+            "url": "https://user:secret@git.example.com/acme/unused.git"
+        },
+        {
+            "type": "vcs",
+            "url": "git@git.example.com:acme/used.git"
+        }
+    ],
+    "require": {
+        "magento/product-community-edition": "2.4.7-p10",
+        "acme/used": "^1.0",
+        "laminas/laminas-mail": "^2.16",
+        "laminas/laminas-db": "^2.19",
+        "laminas/laminas-oauth": "^2.6",
+        "laminas/laminas-file": "^2.13"
+    },
+    "require-dev": {
+        "lusitanian/oauth": "^0.8",
+        "sebastian/phpcpd": "^6.0"
+    },
+    "suggest": {},
+    "conflict": {},
+    "autoload": {
+        "psr-4": {
+            "Acme\\Shop\\": "app/code/Acme/Shop/"
+        },
+        "files": [],
+        "exclude-from-classmap": []
+    },
+    "scripts": {},
+    "extra": {
+        "magento-force": "override",
+        "patches": {}
+    }
+}

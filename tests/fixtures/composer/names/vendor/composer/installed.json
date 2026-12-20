@@ -1,0 +1,13 @@
+{
+    "packages": [
+        {"name": "laminas/laminas-mail", "version": "2.25.1", "autoload": {"psr-4": {"Laminas\\Mail\\": "src/"}}, "install-path": "../laminas/laminas-mail"},
+        {"name": "laminas/laminas-mime", "version": "2.12.0", "autoload": {"psr-4": {"Laminas\\Mime\\": "src/"}}, "install-path": "../laminas/laminas-mime"},
+        {"name": "laminas/laminas-db", "version": "2.20.0", "autoload": {"psr-4": {"Laminas\\Db\\": "src/"}}, "install-path": "../laminas/laminas-db"},
+        {"name": "laminas/laminas-server", "version": "2.17.0", "autoload": {"psr-4": {"Laminas\\Server\\": "src/"}}, "install-path": "../laminas/laminas-server"},
+        {"name": "laminas/laminas-oauth", "version": "2.6.0", "autoload": {"psr-4": {"Laminas\\OAuth\\": "src/"}}, "install-path": "../laminas/laminas-oauth"},
+        {"name": "laminas/laminas-file", "version": "2.13.0", "autoload": {"psr-4": {"Laminas\\File\\": "src/"}}, "install-path": "../laminas/laminas-file"},
+        {"name": "magento/product-community-edition", "version": "2.4.7-p10", "type": "metapackage", "install-path": null}
+    ],
+    "dev": true,
+    "dev-package-names": []
+}

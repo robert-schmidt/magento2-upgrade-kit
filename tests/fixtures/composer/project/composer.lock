@@ -1,0 +1,20 @@
+{
+    "content-hash": "fixture",
+    "packages": [
+        {
+            "name": "acme/used",
+            "version": "1.2.0",
+            "source": {
+                "type": "git",
+                "url": "https://git.example.com/acme/used.git",
+                "reference": "0000000000000000000000000000000000000000"
+            }
+        },
+        {
+            "name": "magento/product-community-edition",
+            "version": "2.4.7-p10",
+            "type": "metapackage"
+        }
+    ],
+    "packages-dev": []
+}

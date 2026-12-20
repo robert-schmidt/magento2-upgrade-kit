@@ -1,0 +1,8 @@
+{
+    "name": "acme/shop",
+    "require": {
+        "magento/product-community-edition": "2.4.8-p5",
+        "dompdf/dompdf": "^2.0.8"
+    },
+    "version": "2.4.8"
+}

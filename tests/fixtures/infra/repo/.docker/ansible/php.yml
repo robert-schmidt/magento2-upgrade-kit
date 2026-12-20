@@ -1,0 +1,13 @@
+- name: php packages
+  apt:
+    name: [php8.3-cli, php8.3-opcache, php8.3-intl]
+- name: php packages 2
+  apt:
+    name: [ php8.3-opcache, php8.3-fpm ]
+- name: php packages 3
+  apt:
+    name: php8.3-opcache
+- name: php packages 4
+  shell: apt-get install -y php8.3-cli php8.3-opcache
+  environment:
+    PKGS: "php8.3-xml php8.3-opcache"

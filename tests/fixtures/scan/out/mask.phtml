@@ -1,0 +1,9 @@
+<?php /** @var object $block */ ?>
+<span <?php if ($block->getId()): ?> id="<?= $block->getId() ?>"<?php endif; ?>>
+    <?= mb_convert_encoding((string)$block->getLabel(), 'UTF-8', 'ISO-8859-1') ?>
+</span>
+<?php $hint = "Use utf8_encode(\$x) or (integer) {$block->getName()} [null] here"; ?>
+<?php $qty = (int) $block->getQty(); ?>
+<p>"Text with (double) quotes"</p>
+<?php $x = 1; ?>"<?php $y = (bool) $x; ?>
+<script>var a = [null]; var q = "(integer)";</script>

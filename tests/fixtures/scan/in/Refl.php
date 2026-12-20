@@ -1,0 +1,80 @@
+<?php
+namespace Acme\Demo;
+
+class Refl
+{
+    private $prop;
+
+    public function fixable($obj)
+    {
+        $p = new \ReflectionProperty($obj, 'x');
+        $p->setAccessible(true);
+        $m = (new \ReflectionClass($obj))->getMethod('run');
+        if ($m)
+            $m->setAccessible(true);
+        $this->prop = $this->refl()->getProperty('y');
+        $this->prop->setAccessible(true);
+        foreach ((new \ReflectionClass($obj))->getProperties() as $q)
+            $q->setAccessible(true);
+        $s = Helper::getProperty($obj, 'z');
+        $s->setAccessible(true);
+        return [$p, $m, $q, $s];
+    }
+
+    public function typed(\ReflectionMethod $rm)
+    {
+        $rm->setAccessible(true);
+        return $rm;
+    }
+
+    public function keep($block, $p)
+    {
+        $block->setAccessible(true);
+        $p->setAccessible(true);
+        $this->prop->setAccessible(true);
+        $this->refl()->getProperty('z')->setAccessible(true);
+        return $block;
+    }
+
+    public function reassigned(\ReflectionClass $reflection, $factory, $refl, $helper, $obj, $c)
+    {
+        foreach (['a', 'b'] as $name) {
+            $prop = $reflection->getProperty($name);
+            $prop->setAccessible(true);
+        }
+        $prop = $factory->create();
+        $prop->setAccessible(true);
+        $w = $helper->wrap($refl->getProperty('x'));
+        $w->setAccessible(true);
+        $t = $c ? $obj : $refl->getProperty('x');
+        $t->setAccessible(true);
+        if ($c):
+            $b = $obj->getBlock();
+        else:
+            $b = $refl->getMethod('m');
+        endif;
+        $b->setAccessible(true);
+        $n = $refl?->getProperty('x');
+        $n->setAccessible(true);
+        return [$prop, $w, $t, $b, $n];
+    }
+
+    public function viaParam(\ReflectionProperty $p, $obj)
+    {
+        $p->setAccessible(true);
+        $p = $obj->getBlock();
+        $p->setAccessible(true);
+        return $p;
+    }
+
+    public function nullable(?\ReflectionMethod $q)
+    {
+        $q->setAccessible(true);
+        return $q;
+    }
+
+    private function refl(): \ReflectionClass
+    {
+        return new \ReflectionClass($this);
+    }
+}

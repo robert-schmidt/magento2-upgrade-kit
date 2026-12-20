@@ -5,7 +5,7 @@
 set -euo pipefail
 source "$(dirname "$0")/../kit.env"
 mkdir -p "$TOOLS_DIR"
-C="composer --no-interaction --quiet"
+C="${COMPOSER_BIN:-composer} --no-interaction --quiet"
 
 if [[ ! -x "$TOOLS_DIR/rector/vendor/bin/rector" ]]; then
   mkdir -p "$TOOLS_DIR/rector" && (cd "$TOOLS_DIR/rector" && echo '{}' > composer.json && $C require rector/rector:^2.6)
@@ -20,5 +20,5 @@ if [[ "${1:-}" == "uph" && ! -d "$TOOLS_DIR/uph" ]]; then
   git clone --depth 1 https://github.com/convenient/convenient-magento2-upgrade-patch-helper "$TOOLS_DIR/uph"
   (cd "$TOOLS_DIR/uph" && $C install)
 fi
-"$TOOLS_DIR/rector/vendor/bin/rector" --version
-"$TOOLS_DIR/phpcompat/vendor/bin/phpcs" --version
+# from $TOOLS_DIR: rector loads <cwd>/vendor/autoload.php, which is broken while a failed composer update is being resumed
+(cd "$TOOLS_DIR" && rector/vendor/bin/rector --version && phpcompat/vendor/bin/phpcs --version)

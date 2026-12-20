@@ -1,0 +1,8 @@
+Deprecated: Params::one(): Optional parameter $a declared before required parameter $b is implicitly treated as a required parameter in Params.php on line 5
+Deprecated: Optional parameter $c declared before required parameter $d is implicitly treated as a required parameter in Params.php on line 9
+Fatal error: A method with return type must return a value in Cmd.php on line 9
+Fatal error: A function with return type must return a value in Flag.php on line 7
+Fatal error: A method with return type must return a value in Closure.php on line 10
+Fatal error: A method with return type must return a value in Missing.php on line 3
+Deprecated: Params2::two(): Optional parameter $c declared before required parameter $d is implicitly treated as a required parameter in Params2.php on line 7
+Fatal error: A function with return type must return a value in IsEnabled.php on line 14

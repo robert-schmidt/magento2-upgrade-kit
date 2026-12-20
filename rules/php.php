@@ -4,36 +4,59 @@
 // REMEMBER: Magento\Framework\App\ErrorHandler throws on E_DEPRECATED (bootstrap sets E_ALL),
 // so every runtime deprecation below is an exception in production, not a log line.
 // Sources: php.net migration84/85, php-src UPGRADING (PHP-8.4, PHP-8.5), RFC deprecations_php_8_4 / _8_5.
+// Fixes are token-checked by bin/scan.php (class At): a match a fix cannot prove safe returns null and stays reported.
+
+// For the setAccessible proof (on masked code): a balanced (...), and a receiver chain without operators
+// ($a->b()::c[0], Helper::x(), (new \X(...))->y): no ternary, ??, cast, @, clone or ?->.
+$par = '(\((?:[^()]++|(?-1))*+\))';
+$chain = '(?:\$\w+|\\\\?\w+(?:\\\\\w+)*|' . $par . ')(?:\s*(?:->|::)\s*\$?\w+|\s*' . $par . '|\s*(\[(?:[^\[\]]++|(?-1))*+\]))*';
+
 return [
     // ---------- auto-fixable, 8.3-compatible
     ['id' => 'php85.cast', 'level' => 'deprecated',
      'find' => '/\(\s*(integer|boolean|double|binary)\s*\)/i',
      'note' => '8.5: non-canonical casts deprecated',
-     'fix' => fn($m) => '(' . ['integer' => 'int', 'boolean' => 'bool', 'double' => 'float', 'binary' => 'string'][strtolower($m[1])] . ')'],
+     'fix' => fn($m, $at) => $at->spans([T_INT_CAST, T_BOOL_CAST, T_DOUBLE_CAST, T_STRING_CAST])
+         ? '(' . ['integer' => 'int', 'boolean' => 'bool', 'double' => 'float', 'binary' => 'string'][strtolower($m[1])] . ')' : null],
     ['id' => 'php85.close-funcs', 'level' => 'deprecated',
-     'find' => '/^[ \t]*@?(curl_close|curl_share_close|finfo_close|imagedestroy|xml_parser_free)\s*\([^;]*\)\s*;[ \t]*\R/m',
-     'note' => '8.5: no-op since 8.0, now deprecated. Statement removed (handle is freed when it goes out of scope)',
-     'fix' => ''],
+     // context in lookbehinds, so "a($x); a($y);" gives two matches
+     'find' => '/(?:^|(?<=[;{})])|(?<=[^:?]:)|(?<=\belse)|(?<=\bdo)|(?<=<\?php))[ \t]*\K@?\\\\?\b(curl_close|curl_share_close|finfo_close|imagedestroy|xml_parser_free)\s*\([^;]*\)\s*;/m',
+     'note' => '8.5: no-op since 8.0, now deprecated. Statement removed (handle is freed when it goes out of scope); a brace-less if/else/loop body becomes ";". Left for review: argument with a call/assignment, ternary, label',
+     'fix' => fn($m, $at) => $at->dropStatement()],
     ['id' => 'php85.close-funcs-expr', 'level' => 'deprecated',
-     'find' => '/(?:[=(,!&|?:]|return)\s*\K\b(curl_close|curl_share_close|finfo_close|imagedestroy|xml_parser_free)\s*\(/',
+     'find' => '/(?:[=(,!&|?]|(?<!:):|return)\s*\K\\\\?\b(curl_close|curl_share_close|finfo_close|imagedestroy|xml_parser_free)\s*\(/',
      'note' => '8.5: used inside an expression (not a standalone statement): remove by hand'],
     ['id' => 'php85.setAccessible', 'level' => 'deprecated',
-     'find' => '/^[ \t]*\$[\w>-]+->setAccessible\s*\(\s*(true|false)?\s*\)\s*;[ \t]*\R/m',
-     'note' => '8.5: Reflection*::setAccessible() is a no-op since 8.1, now deprecated. Statement removed', 'fix' => ''],
+     'find' => '/^[ \t]*\K(\$[\w>-]+)->setAccessible\s*\(\s*(?:true|false)?\s*\)\s*;/m',
+     'note' => '8.5: Reflection*::setAccessible() is a no-op since 8.1, now deprecated. Statement removed only where the local receiver is provably a ReflectionProperty/ReflectionMethod at that point: set by "$v = new \Reflection{Property,Method}(...);" or "$v = ...->get{Property,Method}(...);" in the statement right before (optionally behind "if ($v)"), the foreach variable of ...->get{Properties,Methods}() at the start of the loop body, or a Reflection* typed parameter at the start of the function. Anything else stays for review (on other objects it can be a real method or a magic setter)',
+     // nothing runs between that write and the call, so no other write (a branch, loop, reference) can come between
+     'fix' => function (array $m, $at) use ($par, $chain): ?string {
+         if (!preg_match('/^\$\w+$/', $m[1]) || $m[1] === '$this') return null;      // $this->p: any call can reset it
+         [$head, $body] = explode('{', $at->scope(), 2) + ['', ''];
+         $v = preg_quote($m[1], '/');
+         $get = $chain . '\s*(?:->|::)\s*get';
+         $proved = preg_match('/(?:\A|[;{}])\s*' . $v . '\s*=(?![=>])\s*(?:new\s+\\\\?Reflection(?:Property|Method)\s*' . $par
+                 . '|' . $get . '(?:Property|Method)\s*(?=\(\s*[^\s)])' . $par . ')\s*;\s*(?:if\s*\(\s*' . $v . '\s*\)\s*[{:]?\s*)?\z/', $body)
+             || preg_match('/\bforeach\s*\(\s*' . $get . '(?:Properties|Methods)\s*' . $par . '\s*as\s+(?:\$\w+\s*=>\s*)?' . $v . '\s*\)\s*[{:]?\s*\z/', $body)
+             || ($head !== '' && trim($body) === '' && preg_match('/(?<![\w|\\\\?])\\\\?Reflection(?:Property|Method)\s+' . $v . '\b(?!\s*=)/', $head));
+         return $proved ? $at->dropStatement() : null;
+     }],
     ['id' => 'php85.setAccessible-expr', 'level' => 'deprecated',
      'find' => '/^(?![ \t]*\$[\w>-]+->setAccessible\s*\(\s*(true|false)?\s*\)\s*;)[^\n]*\K->setAccessible\s*\(/m', 'note' => '8.5: setAccessible() in an expression/chain: remove by hand'],
     ['id' => 'php85.socket_set_timeout', 'level' => 'deprecated',
-     'find' => '/\bsocket_set_timeout\s*\(/', 'note' => '8.5: alias deprecated', 'fix' => 'stream_set_timeout('],
+     'find' => '/\bsocket_set_timeout\s*\(/', 'note' => '8.5: alias deprecated',
+     'fix' => fn($m, $at) => $at->isCall() && $at->resolvesGlobal('stream_set_timeout') ? 'stream_set_timeout(' : null],
     ['id' => 'php85.mysqli_execute', 'level' => 'deprecated',
-     'find' => '/\bmysqli_execute\s*\(/', 'note' => '8.5: alias deprecated', 'fix' => 'mysqli_stmt_execute('],
+     'find' => '/\bmysqli_execute\s*\(/', 'note' => '8.5: alias deprecated',
+     'fix' => fn($m, $at) => $at->isCall() && $at->resolvesGlobal('mysqli_stmt_execute') ? 'mysqli_stmt_execute(' : null],
     ['id' => 'php82.utf8_encode', 'level' => 'deprecated',
-     'find' => '/\butf8_encode\s*\(([^;]*?)\)(?=\s*[;,)])/',
+     'find' => '/\butf8_encode\s*(\((?:[^()]++|(?1))*\))/',
      'note' => '8.2+: deprecated (already throws under Magento if executed). Exact equivalent: mb_convert_encoding(x, UTF-8, ISO-8859-1)',
-     'fix' => fn($m) => "mb_convert_encoding({$m[1]}, 'UTF-8', 'ISO-8859-1')"],
+     'fix' => fn($m, $at) => ($a = $at->arg()) === null || !$at->resolvesGlobal('mb_convert_encoding') ? null : "mb_convert_encoding($a[0], 'UTF-8', 'ISO-8859-1'$a[1])"],
     ['id' => 'php82.utf8_decode', 'level' => 'deprecated',
-     'find' => '/\butf8_decode\s*\(([^;]*?)\)(?=\s*[;,)])/',
+     'find' => '/\butf8_decode\s*(\((?:[^()]++|(?1))*\))/',
      'note' => '8.2+: deprecated. Exact equivalent: mb_convert_encoding(x, ISO-8859-1, UTF-8)',
-     'fix' => fn($m) => "mb_convert_encoding({$m[1]}, 'ISO-8859-1', 'UTF-8')"],
+     'fix' => fn($m, $at) => ($a = $at->arg()) === null || !$at->resolvesGlobal('mb_convert_encoding') ? null : "mb_convert_encoding($a[0], 'ISO-8859-1', 'UTF-8'$a[1])"],
 
     // ---------- review: runtime deprecations / errors
     ['id' => 'php84.E_USER_ERROR', 'level' => 'deprecated',
@@ -74,8 +97,35 @@ return [
      'find' => '/\bPDO::(MYSQL|PGSQL|SQLITE|DBLIB|FB|ODBC)_\w+/',
      'note' => '8.5: driver constants deprecated -> \Pdo\Mysql::ATTR_* (class exists only on 8.4+, so apply at the 8.4/8.5 stage: Rector php85 does it). Check generated env.php too'],
     ['id' => 'php85.null-offset', 'level' => 'deprecated',
-     'find' => '/\[\s*null\s*\]|\barray_key_exists\s*\(\s*null\b/i', 'note' => '8.5: null as array offset deprecated (runtime nulls too!). Literal null -> \'\' (what PHP already used)',
-     'fix' => fn($m) => str_starts_with($m[0], '[') ? "['']" : preg_replace('/null$/i', "''", $m[0])],
+     'find' => '/(?<=[\w\])}])\s*\K\[\s*null\s*\]|\barray_key_exists\s*\(\s*null(?=\s*,)/i',
+     'note' => '8.5: null as array offset deprecated (runtime nulls too!). Literal null -> \'\' (what PHP already used for arrays) where the container is declared array; an ArrayAccess object gets null passed through (ArrayObject: $o[null] = $x appends), so other hits stay for review',
+     'fix' => function (array $m, $at): ?string {
+         if ($m[0][0] !== '[') return $at->isCall() ? substr($m[0], 0, -4) . "''" : null;  // array_key_exists(null, ...)
+         $base = $at->dimBase();
+         $arr = '(?<![\w|\\\\])\??array\s+';                                                // "array $x", not a union type
+         if ($base === null) return null;
+         if (!preg_match('/^\$\w+$/', $base)) {                                             // $this->p / self::$p: typed property
+             // declared in the class/trait/enum around the match (method bodies and nested classes cut out), and
+             // for static::$p not private (a subclass can declare its own $p of any type)
+             $decl = preg_replace('/\{(?:[^{}]++|(?R))*+\}/', '{}', substr($at->classBody(), 1, -1));
+             return preg_match('/\b(?:public|protected|private|var|readonly|static)\b[^;={}()]*' . $arr . '\$'
+                 . preg_replace('/^.*[>$]/', '', $base) . '\b/', (string)$decl, $d)
+                 && !(str_starts_with($base, 'static::') && str_contains($d[0], 'private')) ? "['']" : null;
+         }
+         // local: parameter "array $v" (not by reference) of the enclosing function, used before the match only as
+         // $v[...] - in the whole body if the match can be inside a loop, as a later write then comes round again -
+         // and no extract(), $$x, eval or include that could set it
+         $scope = $at->scope();
+         [$head, $body] = explode('{', $scope, 2) + ['', ''];
+         $v = preg_quote($base, '/');
+         if (!preg_match("/$arr$v\\b/", $head)
+             || !preg_match('/\G[^{]*(\{(?:[^{}]++|(?1))*+\})/', $at->mask, $fn, PREG_OFFSET_CAPTURE, $at->start - strlen($scope))
+             || preg_match('/\$\$|\$\{|\b(?:extract|eval)\s*\(|\b(?:include|require)(?:_once)?\b/i', $fn[1][0])) return null;
+         if (preg_match('/\b(?:for|foreach|while|do)\b/', $body) || preg_match('/\bgoto\b/', $fn[1][0])) {
+             $body .= substr($at->mask, $at->start, $fn[1][1] + strlen($fn[1][0]) - $at->start);
+         }
+         return !preg_match("/$v\\b(?!\\s*(?:\\[|$))/", $body) ? "['']" : null;
+     }],
     ['id' => 'php85.datetime-wakeup', 'level' => 'deprecated',
      'find' => '/extends\s+\\\\?(DateTime|DateTimeImmutable|DateTimeZone|DateInterval|DatePeriod)\b[\s\S]*?__wakeup/',
      'note' => '8.5: __wakeup on Date* classes deprecated'],

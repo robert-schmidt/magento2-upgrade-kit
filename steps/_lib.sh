@@ -5,11 +5,14 @@ KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$KIT/kit.env"
 export MAGENTO_ROOT CUSTOM_PATHS INFRA_PATHS REPORT_DIR TOOLS_DIR M248_VERSION M249_VERSION
 cd "$MAGENTO_ROOT"
+MAGENTO_ROOT="$PWD"   # absolute from here on: sub-scripts get this path
 # git is optional: inside a container /var/www/html is often a volume, not a checkout. Diffs are then reviewed
 # on the host (bind-mounted dirs) and the clean-tree gate is skipped with a warning.
 HAVE_GIT=0; git rev-parse --show-toplevel >/dev/null 2>&1 && HAVE_GIT=1
 REPO_ROOT="${REPO_ROOT:-$([[ $HAVE_GIT == 1 ]] && git rev-parse --show-toplevel || dirname "$MAGENTO_ROOT")}"
 COMPOSER_BIN="${COMPOSER_BIN:-composer}"
+COMPOSER_MIN=2.9.3   # needed by 2.4.8-p5 / 2.4.9 (Adobe lists 2.10)
+COMPOSER_VERSION=""
 mkdir -p "$REPORT_DIR"
 
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
@@ -20,6 +23,68 @@ need_clean() {
 paths() { for p in $CUSTOM_PATHS; do if [[ -e $p ]]; then printf "%s " "$p"; fi; done; }
 meta_version() { php -r '$c=json_decode(file_get_contents("composer.json"),true); echo $c["require"]["magento/product-enterprise-edition"] ?? $c["require"]["magento/product-community-edition"] ?? "";'; }
 meta_name() { php -r '$c=json_decode(file_get_contents("composer.json"),true); echo isset($c["require"]["magento/product-enterprise-edition"]) ? "magento/product-enterprise-edition" : "magento/product-community-edition";'; }
+# the metapackage version vendor/ actually has installed
+installed_meta_version() {
+  php -r '$j = json_decode((string)@file_get_contents("vendor/composer/installed.json"), true) ?: [];
+    foreach ($j["packages"] ?? $j as $p) if (($p["name"] ?? "") === $argv[1]) { echo $p["version"]; break; }' "$(meta_name)"
+}
+# 2.4.7-p10 -> 2.4.7
+release_line() { printf '%s' "${1%%-*}"; }
+# ver_lt 2.8.6 2.9.3 -> true (numeric x.y.z)
+ver_lt() {
+  local IFS=. i a b
+  a=($1); b=($2)
+  for i in 0 1 2; do
+    (( 10#${a[i]:-0} < 10#${b[i]:-0} )) && return 0
+    (( 10#${a[i]:-0} > 10#${b[i]:-0} )) && return 1
+  done
+  return 1
+}
+
+# composer >= COMPOSER_MIN; checked before anything is changed
+need_composer() {
+  local out re='Composer (version )?([0-9]+\.[0-9]+\.[0-9]+)'
+  out="$($COMPOSER_BIN --version --no-ansi 2>/dev/null || true)"
+  if [[ ! $out =~ $re ]]; then
+    echo "WARN: cannot read the version from '$COMPOSER_BIN --version'; composer >= $COMPOSER_MIN is required" >&2
+    return 0
+  fi
+  COMPOSER_VERSION="${BASH_REMATCH[2]}"
+  if ver_lt "$COMPOSER_VERSION" "$COMPOSER_MIN"; then
+    echo "composer $COMPOSER_VERSION is too old: Magento 2.4.8-p5 / 2.4.9 need composer >= $COMPOSER_MIN (Adobe lists 2.10)." >&2
+    echo "  Run '$COMPOSER_BIN self-update', or download a newer composer.phar and set COMPOSER_BIN='php /path/to/composer.phar'." >&2
+    exit 1
+  fi
+}
+
+# Start of steps 20/30: sets BASE (the version upgraded from) and RESUME.
+# RESUME=1 means composer.json already requires the target because an earlier run of this step stopped half-way
+# (e.g. composer update failed and the blockers are being fixed in composer.json). The snapshot of that run
+# (vendor_orig/.kit-base) names the base; the clean-tree check and composer-sync are skipped, the rest runs again.
+step_prepare() {  # <base release line, e.g. 2.4.7> <target tag>
+  local line="$1" target="$2" cur
+  cur="$(meta_version)"
+  RESUME=0
+  if [[ "$cur" == "$target" ]]; then
+    BASE="$(cat vendor_orig/.kit-base 2>/dev/null || true)"
+    if [[ "$(release_line "$BASE")" != "$line" ]]; then
+      echo "composer.json already requires $target, but vendor_orig/.kit-base does not name a $line-x base from an earlier run of this step:" >&2
+      echo "  nothing to resume. Put composer.json/composer.lock back to the $line-x versions, run '$COMPOSER_BIN install', then run this step." >&2
+      exit 1
+    fi
+    RESUME=1
+    say "resuming: composer.json already requires $target (base $BASE, from vendor_orig/.kit-base)"
+    echo "the clean-tree check and composer-sync are skipped; composer update and everything after it run again"
+  else
+    need_clean
+    if [[ "$(release_line "$cur")" != "$line" ]]; then
+      echo "expected magento $line or $line-pN in composer.json, found '${cur:-none}'" >&2
+      exit 1
+    fi
+    BASE="$cur"
+  fi
+  need_composer
+}
 
 # vendor dirs of packages the project added on top of Magento (lint them too: their deprecations throw under Magento as well)
 project_vendor_dirs() {
@@ -38,34 +103,217 @@ exclude_vendor_orig() {
   grep -qxF "/$rel" "$ex" 2>/dev/null || echo "/$rel" >> "$ex"
 }
 
-snapshot_vendor() {
+core_forks_has_snapshot() { grep -q -e '--snapshot' "$KIT/bin/core-forks.php"; }
+
+# vendor_orig = the pre-upgrade vendor, plus .kit-* entries: the base composer.json/lock and the core-forks
+# snapshot. vendor_orig/.kit-base names the base version and is written last, so it only exists for a complete
+# snapshot. A snapshot of the same base is never replaced: after a failed composer update vendor/ is already
+# (partly) the new version and must not become the "original".
+snapshot_vendor() {  # <base version>
+  local base="$1" have
+  if [[ "$(cat vendor_orig/.kit-base 2>/dev/null || true)" == "$base" ]]; then
+    say "vendor_orig already holds $base from an earlier run: kept (delete vendor_orig to take a new snapshot)"
+    return 0
+  fi
   [[ -d vendor/magento/framework ]] || { echo "vendor/ not installed: run '$COMPOSER_BIN install' on the current lock first" >&2; exit 1; }
-  say "snapshot vendor -> vendor_orig (for core-forks + upgrade-patch-helper)"
+  have="$(installed_meta_version)"
+  if [[ "$have" != "$base" ]]; then
+    echo "vendor/ has $(meta_name) '${have:-?}' installed but composer.json requires $base: run '$COMPOSER_BIN install' on the $base lock first (vendor_orig must be the pre-upgrade vendor)" >&2
+    exit 1
+  fi
+  say "snapshot vendor -> vendor_orig (for core-forks, preferences + upgrade-patch-helper)"
   rm -rf vendor_orig && cp -a vendor vendor_orig
+  cp composer.json vendor_orig/.kit-base-composer.json
+  if [[ -f composer.lock ]]; then cp composer.lock vendor_orig/.kit-base-composer.lock; fi
+  # files deployed from magento2-base (setup/, app/*.php, ...) that you customized get overwritten by composer
+  # update: core-forks.php keeps a copy from before
+  if core_forks_has_snapshot; then
+    php "$KIT/bin/core-forks.php" --snapshot "$MAGENTO_ROOT" "$MAGENTO_ROOT/vendor_orig/.kit-forks-pre" \
+      || echo "WARN: core-forks.php --snapshot failed: the forks report compares against the files as they are after the update" >&2
+  fi
+  echo "$base" > vendor_orig/.kit-base
   exclude_vendor_orig
 }
 
-composer_update() {
-  local target="$1"
-  say "composer update (-W) for $target"
-  # ext-* are ignored only for lock resolution on this machine; the build's composer install checks the real image
-  if ! $COMPOSER_BIN update -W --no-interaction --ignore-platform-req='ext-*' ${COMPOSER_FLAGS:-} 2>&1 | tee "$REPORT_DIR/composer-update-$target.log"; then
-    echo "composer update failed. Diagnostics:" >&2
+# core-forks report, against the pre-update snapshot when snapshot_vendor took one
+core_forks() {  # <out-dir>
+  local pre="$MAGENTO_ROOT/vendor_orig/.kit-forks-pre"
+  if core_forks_has_snapshot && [[ -f $pre/manifest.json ]]; then
+    php "$KIT/bin/core-forks.php" . "$1" --pre="$pre" || true
+  else
+    php "$KIT/bin/core-forks.php" . "$1" || true
   fi
-  local meta; meta="$(meta_name)"
-  if ! php -r '$l=json_decode(file_get_contents("composer.lock"),true); foreach($l["packages"] as $p) if($p["name"]===$argv[2]) exit($p["version"]===$argv[1]?0:1); exit(1);' "$target" "$meta"; then
+}
+
+# Preflight: can composer see <package> <version> with the configured repositories and credentials?
+# Otherwise a missing entitlement shows up as a resolver error that only names the locked version.
+composer_can_see() {  # <package> <version>
+  local log="$REPORT_DIR/composer-show-$2.log"
+  if $COMPOSER_BIN show -a --no-interaction "$1" "$2" > "$log" 2>&1; then return 0; fi
+  # composer's own message only: git says "repository '...' not found" for a dead VCS repository
+  if grep -qF "Package \"$1\" not found" "$log"; then
+    echo "!! $1 $2 is not available from your composer repositories with the current credentials." >&2
+    echo "   Either $2 does not exist (yet), or the repo.magento.com keys in auth.json / COMPOSER_AUTH do not include" >&2
+    echo "   this package or edition: keys without an Adobe Commerce entitlement get 'not found' for" >&2
+    echo "   magento/product-enterprise-edition. Use the access keys of the licence owner, then check: $COMPOSER_BIN show -a $1 $2" >&2
+  else
+    echo "!! '$COMPOSER_BIN show -a $1 $2' failed (network, credentials or a repository error): see $log" >&2
+  fi
+  exit 1
+}
+
+# cweagans/composer-patches 1.x: every patch the log names as not applying, tried in reverse on the new vendor code.
+# Returns 1 when there is one, so a skipped patch always fails the step.
+# ponytail: reads the 1.x log line and root extra.patches only; 2.x and patches-file stop at composer's own message
+patch_hint() {  # <composer update log>
+  grep -q 'The error was: Cannot apply patch' "$1" || return 0
+  php -r '
+    $map = [];
+    foreach ((json_decode((string)file_get_contents("composer.json"), true)["extra"]["patches"] ?? []) as $pkg => $ps)
+        foreach ((array)$ps as $desc => $file) $map[$file][] = [$pkg, $desc];
+    preg_match_all("/The error was: Cannot apply patch (\\S+)/", (string)file_get_contents($argv[1]), $m);
+    echo "\n!! composer patches that do not apply to the new versions (nothing was patched for them):\n";
+    foreach (array_unique($m[1]) as $file) foreach ($map[$file] ?? [["?", "?"]] as [$pkg, $desc]) {
+        $upstream = false;
+        if (is_file($file) && is_dir("vendor/$pkg")) foreach ([1, 0, 2, 4] as $n) {  // the strip levels cweagans tries
+            exec("patch -R --dry-run -f -s -p$n -d " . escapeshellarg("vendor/$pkg") . " -i " . escapeshellarg(realpath($file)) . " 2>&1", $o, $rc);
+            if ($rc === 0) { $upstream = true; break; }
+        }
+        echo "   $pkg: $file ($desc)\n      ", $upstream
+            ? "already in the new code (applies in reverse on vendor/$pkg): delete this entry from extra.patches"
+            : "not in the new code and does not apply: rebase it on vendor/$pkg, or delete the entry if the bug is gone", "\n";
+    }
+    echo "   Then re-run this step (it resumes).\n";' "$1" >&2
+  return 1
+}
+
+# composer >= 2.9 does not load versions with security advisories during update (policy.advisories.block,
+# formerly audit.block-insecure, default true). Lists them and the narrowest way through.
+advisory_hint() {  # <composer update log>
+  grep -q 'affected by security advisories' "$1" || return 0
+  php -r '
+    [$_, $log, $cv] = $argv;
+    $hits = [];
+    foreach (file($log) as $l) {
+        $l = preg_replace("~<href=[^>]*>|</>~", "", $l);
+        if (!preg_match("/^(.*?)affected by security advisories \\(([^)]*)\\)/", $l, $m)) continue;
+        preg_match_all("~([a-z0-9_.-]+/[a-z0-9_.-]+)\\[~i", $m[1], $n);
+        $pkg = strtolower($n[1] ? end($n[1]) : (preg_match("~Package ([a-z0-9_.-]+/[a-z0-9_.-]+)~i", $m[1], $p) ? $p[1] : "?"));
+        preg_match_all("/\"([^\"]+)\"/", $m[2], $ids);
+        $hits[$pkg] = array_values(array_unique(array_merge($hits[$pkg] ?? [], $ids[1])));
+    }
+    if (!$hits) exit(0);
+    echo "\n!! composer did not load these versions because of security advisories (composer >= 2.9 blocks them in update by default):\n";
+    $all = [];
+    foreach ($hits as $pkg => $ids) { echo "     $pkg: ", implode(", ", $ids), "\n"; $all = array_merge($all, $ids); }
+    $all = array_values(array_unique($all));
+    echo "   Best: raise the constraint (or the package that requires it) to a version with the fix.\n";
+    echo "   Otherwise let only these advisories through the update block (composer audit still reports them), then re-run:\n";
+    $old = $cv !== "" && version_compare($cv, "2.10.0", "<");
+    $reason = "TODO: why this is acceptable for now";
+    $show = fn(string $label, array $v) => print("   $label\n" . preg_replace("/^/m", "     ", json_encode($v, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)) . "\n");
+    // once config.policy.advisories is set, composer 2.10+ ignores every config.audit advisory key: a project that
+    // already has some keeps using config.audit.ignore (read by 2.10+ as long as policy.advisories is absent)
+    $c = json_decode((string)@file_get_contents("composer.json"), true) ?: [];
+    $legacy = !isset($c["config"]["policy"]["advisories"]) && is_array($c["config"]["audit"] ?? null)
+        && array_intersect_key($c["config"]["audit"], array_flip(["ignore", "ignore-severity", "block-insecure"]));
+    if (!$old && !$legacy) $show("composer.json (composer 2.10+):", ["config" => ["policy" => ["advisories" => ["ignore-id" => array_fill_keys($all, ["on-audit" => false, "reason" => $reason])]]]]);
+    if ($old || $legacy || $cv === "") $show($legacy ? "composer.json, merged into your existing config.audit (composer 2.9.x and 2.10+):" : "composer.json (composer 2.9.x):", ["config" => ["audit" => ["ignore" => array_fill_keys($all, ["apply" => "block", "reason" => $reason])]]]);
+    if ($legacy) echo "   Not config.policy.advisories: once that is set, composer 2.10+ ignores every config.audit advisory key\n   (ignore, ignore-severity, block-insecure) your composer.json already has. Move them all together or none.\n";
+    echo "   For one run only, without editing composer.json: COMPOSER_FLAGS=", $old ? "--no-security-blocking" : ($cv === "" ? "--no-blocking (2.9.x: --no-security-blocking)" : "--no-blocking"), " (turns off ALL blocking for that run).\n";
+    echo "   Docs: https://getcomposer.org/doc/06-config.md#policy\n";
+  ' "$1" "$COMPOSER_VERSION" >&2
+}
+
+# Project packages (not in the target magento2 git-root composer.json) whose locked MAJOR version changed:
+# `update -W` moves loose constraints (*, @stable, >=) to new majors, an unrelated change inside an upgrade.
+report_major_jumps() {  # <target> <pre-update composer.lock>
+  local out="$REPORT_DIR/composer-major-$1.txt"
+  [[ -f $2 ]] || { echo "(no pre-update composer.lock saved: major-version check skipped)"; return 0; }
+  php -r '
+    [$_, $old, $root] = $argv;
+    $c = json_decode(file_get_contents("composer.json"), true);
+    $r = is_file($root) ? json_decode(file_get_contents($root), true) : [];
+    $ver = function (string $f): array {
+        $l = json_decode(file_get_contents($f), true); $v = [];
+        foreach (array_merge($l["packages"] ?? [], $l["packages-dev"] ?? []) as $p) $v[$p["name"]] = $p["version"];
+        return $v;
+    };
+    $a = $ver($old); $b = $ver("composer.lock");
+    $major = fn(string $v): string => preg_match("/^v?(\d+)(?:\.(\d+))?/", $v, $m) ? ($m[1] === "0" ? "0." . ($m[2] ?? "0") : $m[1]) : $v;
+    foreach (["require", "require-dev"] as $s) foreach ($c[$s] ?? [] as $p => $want) {
+        if (!str_contains($p, "/") || str_starts_with($p, "magento/") || isset($r["require"][$p]) || isset($r["require-dev"][$p])) continue;
+        if (isset($a[$p], $b[$p]) && $major($a[$p]) !== $major($b[$p])) echo "  [$s] $p: {$a[$p]} -> {$b[$p]}  (constraint \"$want\")\n";
+    }
+  ' "$2" "$KIT/data/magento2-root-$1.json" > "$out"
+  if [[ -s $out ]]; then
+    printf '\n\033[1;33m!! WARN: project packages moved to a new MAJOR version in this update (not required by Magento %s):\033[0m\n' "$1"
+    cat "$out"
+    [[ -f "$KIT/data/magento2-root-$1.json" ]] || echo "   (the kit has no data/magento2-root-$1.json: this list also names packages that Magento $1 itself moved)"
+    echo "   Pin each one to its old major in composer.json (e.g. \"^1.2\") and re-run this step, or read their changelogs. List: $out"
+    echo "   A removed class in one of them stops setup:di:compile at the first use; a loose constraint (\"*\") is how they got here."
+  fi
+}
+
+restore_hint() {
+  [[ -f vendor_orig/.kit-base-composer.json ]] || return 0
+  echo "  Re-running this step resumes (composer-sync is not applied twice). To start over instead:" >&2
+  echo "    cp vendor_orig/.kit-base-composer.json composer.json && cp vendor_orig/.kit-base-composer.lock composer.lock && $COMPOSER_BIN install" >&2
+}
+
+composer_update() {  # <target tag>
+  local target="$1" meta log rc
+  meta="$(meta_name)"; log="$REPORT_DIR/composer-update-$target.log"
+  say "composer: is $meta $target available with your credentials?"
+  composer_can_see "$meta" "$target"
+  say "composer update (-W) for $target"
+  # cweagans/composer-patches 1.x skips a patch that no longer applies. Left to skip on purpose: one run then names
+  # every such patch, and patch_hint fails the step. (composer.json "composer-exit-on-patch-failure" still stops at the first.)
+  export COMPOSER_EXIT_ON_PATCH_FAILURE=0
+  # ext-* are ignored only for lock resolution on this machine; the build's composer install checks the real image
+  if $COMPOSER_BIN update -W --no-interaction --ignore-platform-req='ext-*' ${COMPOSER_FLAGS:-} 2>&1 | tee "$log"; then rc=0; else rc=${PIPESTATUS[0]}; fi
+  if [[ $rc != 0 ]]; then advisory_hint "$log"; fi
+  # a resumed run finds the lock of the earlier attempt: the resolver's own message decides first
+  if grep -q 'could not be resolved to an installable set' "$log" || ! php -r '$l=json_decode(file_get_contents("composer.lock"),true); foreach($l["packages"] as $p) if($p["name"]===$argv[2]) exit($p["version"]===$argv[1]?0:1); exit(1);' "$target" "$meta"; then
     $COMPOSER_BIN why-not "$meta" "$target" 2>&1 | tee "$REPORT_DIR/composer-why-not-$target.log" || true
     echo "Fix the blockers above (usually project packages or extensions pinning old laminas/monolog/symfony):" >&2
     echo "  bump them in composer.json, or add them to $KIT/data/overrides-$target.json, then re-run this step." >&2
     echo "  Tip: $COMPOSER_BIN why-not php <target-php e.g. 8.5.0> lists packages capping PHP" >&2
+    restore_hint
     exit 1
   fi
+  patch_hint "$log" || { restore_hint; exit 1; }
+  if [[ $rc != 0 ]]; then
+    echo "composer update failed (exit $rc) after writing composer.lock: a download, plugin or patch step broke, so vendor/ is incomplete." >&2
+    echo "  See $log, fix the cause, then re-run this step." >&2
+    restore_hint
+    exit 1
+  fi
+  report_major_jumps "$target" vendor_orig/.kit-base-composer.lock
+}
+
+# A failure that must not stop the remaining reports: recorded, and finish_step exits non-zero at the end.
+STEP_FAILED=""
+step_fail() { echo "!! $*" >&2; STEP_FAILED="$STEP_FAILED  - $*"$'\n'; }
+finish_step() {
+  [[ -z $STEP_FAILED ]] && return 0
+  printf '\n\033[1;31m== step finished with errors:\033[0m\n%s' "$STEP_FAILED" >&2
+  exit 1
+}
+
+# Rector with its full output in a log; a failure is reported and fails the step at the end instead of being hidden
+run_rector() {  # <stage> <log file name> <paths...>
+  local stage="$1" log="$REPORT_DIR/$2" rc
+  shift 2
+  if KIT_RECTOR_STAGE="$stage" "$TOOLS_DIR/rector/vendor/bin/rector" process "$@" --config "$KIT/tools/rector.php" --no-progress-bar > "$log" 2>&1; then rc=0; else rc=$?; fi
+  tail -3 "$log"
+  [[ $rc == 0 ]] || step_fail "rector ($stage) exited $rc and its changes may be partial: see $log"
 }
 
 run_uph_hint() {
   if [[ -d "$TOOLS_DIR/uph" ]]; then
     say "upgrade-patch-helper"
-    diff -urN vendor_orig/ vendor/ > "$REPORT_DIR/vendor-$1.patch" || true
+    diff -urN -x '.kit-*' vendor_orig/ vendor/ > "$REPORT_DIR/vendor-$1.patch" || true
     echo "vendor diff: $REPORT_DIR/vendor-$1.patch"
     echo "run on an instance with DB (theme resolution):  cp $REPORT_DIR/vendor-$1.patch vendor.patch && php $TOOLS_DIR/uph/bin/patch-helper.php analyse $MAGENTO_ROOT --sort-by-type"
   else

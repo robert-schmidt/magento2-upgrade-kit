@@ -7,6 +7,10 @@
 # Writes $PATCH_DIR/<vendor>-<package>-php8x.patch and prints the composer.json "extra.patches" entries.
 set -euo pipefail
 source "$(dirname "$0")/../kit.env"
+# git is optional: without it the patch is written with diff -ruN (diffutils, also on macOS)
+if command -v git >/dev/null 2>&1; then DIFF=git
+elif command -v diff >/dev/null 2>&1; then DIFF=diff
+else echo "vendor-patch.sh needs git or diff (diffutils) on PATH to write the patch; neither was found" >&2; exit 1; fi
 cd "$MAGENTO_ROOT"
 PATCH_DIR="${PATCH_DIR:-patches/composer}"
 "$KIT_DIR/bin/tools.sh" >/dev/null
@@ -22,9 +26,17 @@ for pkg in "$@"; do
   php "$KIT_DIR/bin/lint-fix.php" "$tmp/lint.txt" "$tmp" >/dev/null
   rm -f "$tmp/lint.txt"
   out="$PATCH_DIR/$(echo "$pkg" | tr '/' '-')-php8x.patch"
-  (cd "$tmp" && git diff --no-index --no-prefix --src-prefix=a/ --dst-prefix=b/ a b || true) \
-    | sed -E 's#^(---|\+\+\+) (a|b)/(a|b)/#\1 \2/#; s#^diff --git a/a/(.*) b/b/(.*)#diff --git a/\1 b/\2#' > "$out"
+  rc=0
+  if [[ $DIFF == git ]]; then
+    # git names the files a/a/... and b/b/...: strip one level so the patch applies with -p1 from the package root
+    (cd "$tmp" && git diff --no-index --no-prefix --src-prefix=a/ --dst-prefix=b/ a b) > "$tmp/git.diff" || rc=$?
+    sed -E 's#^(---|\+\+\+) (a|b)/(a|b)/#\1 \2/#; s#^diff --git a/a/(.*) b/b/(.*)#diff --git a/\1 b/\2#' "$tmp/git.diff" > "$out"
+  else
+    (cd "$tmp" && diff -ruN a b) > "$out" || rc=$?
+  fi
   rm -rf "$tmp"
+  # exit 1 = files differ; anything above is an error, not "nothing to fix"
+  ((rc <= 1)) || { rm -f "$out"; echo "$pkg: $DIFF diff failed (exit $rc)" >&2; exit 1; }
   if [[ -s "$out" ]]; then
     echo "$pkg: $(grep -c '^+++ ' "$out") files -> $out"
     entries+=("        \"$pkg\": { \"PHP 8.4/8.5 deprecation fixes (upgrade-kit)\": \"$out\" }")

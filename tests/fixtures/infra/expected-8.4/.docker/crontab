@@ -1,0 +1,1 @@
+* * * * * www-data /usr/bin/php8.4 /var/www/html/bin/magento cron:run >> /var/log/magento.cron.log 2>&1

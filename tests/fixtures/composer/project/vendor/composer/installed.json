@@ -1,0 +1,12 @@
+{
+    "packages": [
+        {"name": "laminas/laminas-mail", "version": "2.25.1", "autoload": {"psr-4": {"Laminas\\Mail\\": "src/"}}, "install-path": "../laminas/laminas-mail"},
+        {"name": "laminas/laminas-db", "version": "2.20.0", "autoload": {"psr-4": {"Laminas\\Db\\": "src/"}}, "install-path": "../laminas/laminas-db"},
+        {"name": "laminas/laminas-oauth", "version": "2.6.0", "autoload": {"psr-4": {"Laminas\\OAuth\\": "src/"}}, "install-path": "../laminas/laminas-oauth"},
+        {"name": "lusitanian/oauth", "version": "0.8.11", "autoload": {"psr-0": {"OAuth": "src"}}, "install-path": "../lusitanian/oauth"},
+        {"name": "sebastian/phpcpd", "version": "6.0.3", "autoload": {"classmap": ["src/"]}, "install-path": "../sebastian/phpcpd"},
+        {"name": "magento/product-community-edition", "version": "2.4.7-p10", "type": "metapackage", "install-path": null}
+    ],
+    "dev": true,
+    "dev-package-names": ["lusitanian/oauth", "sebastian/phpcpd"]
+}

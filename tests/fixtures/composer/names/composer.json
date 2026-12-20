@@ -1,0 +1,23 @@
+{
+    "name": "acme/shop",
+    "description": "composer-sync fixture: dropped laminas packages used only through namespace imports, a group use and a symlinked module",
+    "type": "project",
+    "require": {
+        "magento/product-community-edition": "2.4.7-p10",
+        "laminas/laminas-mail": "^2.16",
+        "laminas/laminas-mime": "^2.11",
+        "laminas/laminas-db": "^2.19",
+        "laminas/laminas-server": "^2.16",
+        "laminas/laminas-oauth": "^2.6",
+        "laminas/laminas-file": "^2.13"
+    },
+    "extra": {
+        "patches": {
+            "magento/framework": {
+                "Fix A": "https://gitlab.example.com/api/v4/projects/7/repository/files/a.patch/raw?ref=main&private_token=glpat-SECRETTOKEN123",
+                "Fix B": "https://deploy:hunter2@raw.example.com/acme/patches/b.patch",
+                "Fix C": "patches/composer/c.patch"
+            }
+        }
+    }
+}

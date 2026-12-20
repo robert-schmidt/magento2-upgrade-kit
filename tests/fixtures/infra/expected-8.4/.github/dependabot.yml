@@ -1,0 +1,7 @@
+version: 2
+updates:
+  - package-ecosystem: composer
+    directory: "/"
+    ignore:
+      - dependency-name: "symfony/polyfill-php80"
+      - dependency-name: "symfony/polyfill-php81"

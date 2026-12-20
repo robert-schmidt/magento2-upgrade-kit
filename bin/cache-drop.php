@@ -1,0 +1,56 @@
+#!/usr/bin/env php
+<?php
+/**
+ * Empties the Magento cache WITHOUT starting Magento.
+ *   php cache-drop.php <magento-root>
+ * After a composer update the config cache still holds the old version's DI configuration; in developer mode
+ * bin/magento then cannot start ("Cannot instantiate interface ..."), so cache:flush cannot be used to get out of it.
+ * Removes var/cache and var/page_cache, and sends FLUSHDB to the database of every Redis/Valkey cache frontend in
+ * app/etc/env.php (what cache:flush does). Session and other databases are not touched. No PHP extension needed.
+ */
+$root = rtrim($argv[1] ?? '', '/');
+$env = $root !== '' ? @include "$root/app/etc/env.php" : null;
+if (!is_array($env)) {
+    fwrite(STDERR, "usage: cache-drop.php <magento-root>   (no readable app/etc/env.php there)\n");
+    exit(64);
+}
+foreach (['var/cache', 'var/page_cache'] as $d) {
+    if (is_dir("$root/$d")) {
+        exec('rm -rf ' . escapeshellarg("$root/$d"));
+        echo "removed $d\n";
+    }
+}
+$say = function ($s, string ...$a): string { // one command in the Redis protocol, first line of the reply
+    fwrite($s, '*' . count($a) . "\r\n" . implode('', array_map(fn($x) => '$' . strlen($x) . "\r\n$x\r\n", $a)));
+    return rtrim((string)fgets($s));
+};
+$rc = 0;
+$done = [];
+foreach ($env['cache']['frontend'] ?? [] as $name => $f) {
+    $o = $f['backend_options'] ?? [];
+    if (empty($o['server']) || !preg_match('/redis|valkey/i', (string)($f['backend'] ?? ''))) {
+        continue; // ponytail: a two-level cache (remote_backend_options) is not followed; flush it by hand
+    }
+    $srv = (string)$o['server'];
+    $url = $srv[0] === '/' ? "unix://$srv" : (str_contains($srv, '://') ? $srv : "tcp://$srv") . ':' . ($o['port'] ?? 6379);
+    $db = (string)(int)($o['database'] ?? 0);
+    if (isset($done["$url/$db"])) {
+        continue;
+    }
+    $done["$url/$db"] = true;
+    $s = @stream_socket_client($url, $errno, $err, 5);
+    $r = '-no connection: ' . $err;
+    if ($s) {
+        stream_set_timeout($s, 60);
+        $r = '+OK';
+        if ((string)($o['password'] ?? '') !== '') {
+            $r = empty($o['username']) ? $say($s, 'AUTH', (string)$o['password']) : $say($s, 'AUTH', (string)$o['username'], (string)$o['password']);
+        }
+        $r = $r === '+OK' ? $say($s, 'SELECT', $db) : $r;
+        $r = $r === '+OK' ? $say($s, 'FLUSHDB') : $r;
+        fclose($s);
+    }
+    echo "cache frontend $name: database $db on $srv: " . ($r === '+OK' ? 'emptied' : 'NOT emptied (' . ltrim($r, '-') . ')') . "\n";
+    $rc |= (int)($r !== '+OK');
+}
+exit($rc);

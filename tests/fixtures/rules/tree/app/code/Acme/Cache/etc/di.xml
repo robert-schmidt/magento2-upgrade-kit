@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:ObjectManager/etc/config.xsd">
+    <preference for="Magento\Framework\Cache\Backend\Redis" type="Acme\Cache\Backend\Redis"/>
+    <type name="Magento\Framework\App\Cache\Frontend\Pool">
+        <arguments>
+            <argument name="frontendSettings" xsi:type="array">
+                <item name="acme" xsi:type="array">
+                    <item name="backend" xsi:type="string">Acme\Cache\Backend\Cluster</item>
+                </item>
+                <item name="acme_fpc" xsi:type="array">
+                    <item name="backend" xsi:type="string">redis</item>
+                </item>
+            </argument>
+        </arguments>
+    </type>
+    <type name="Credis_Client">
+        <arguments>
+            <argument name="host" xsi:type="string">tls://cache.example.com</argument>
+        </arguments>
+    </type>
+</config>

@@ -1,0 +1,6 @@
+{
+    "name": "acme/shop",
+    "autoload": {
+        "files": ["app/etc/NonComposerComponentRegistration.php", "extra/acme-forked/registration.php"]
+    }
+}

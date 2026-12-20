@@ -1,0 +1,13 @@
+- name: php packages
+  apt:
+    name: [php8.4-cli, php8.4-opcache, php8.4-intl]
+- name: php packages 2
+  apt:
+    name: [ php8.4-opcache, php8.4-fpm ]
+- name: php packages 3
+  apt:
+    name: php8.4-opcache
+- name: php packages 4
+  shell: apt-get install -y php8.4-cli php8.4-opcache
+  environment:
+    PKGS: "php8.4-xml php8.4-opcache"

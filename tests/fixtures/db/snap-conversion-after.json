@@ -1,0 +1,572 @@
+{
+    "meta": {
+        "format": 3,
+        "taken": "2026-12-19T09:42:28+00:00",
+        "server": "8.0",
+        "database": "shop",
+        "hash": true,
+        "hash_skipped": [],
+        "rows_approx": []
+    },
+    "tables": {
+        "acme_code": {
+            "class": "custom",
+            "modules": "Acme/Core",
+            "engine": "InnoDB",
+            "row_format": "Dynamic",
+            "collation": "utf8mb4_general_ci",
+            "comment": "",
+            "mb": 0,
+            "auto_increment": null,
+            "partitioning": "",
+            "columns": {
+                "code": [
+                    "varchar(32) null=NO default=NULL ",
+                    "utf8mb4/utf8mb4_general_ci"
+                ],
+                "label": [
+                    "varchar(255) null=YES default=NULL ",
+                    "utf8mb4/utf8mb4_general_ci"
+                ]
+            },
+            "indexes": {
+                "PRIMARY": "UNIQUE BTREE(code)"
+            },
+            "fks": [],
+            "checks": [],
+            "custom_columns": [],
+            "rows": 2,
+            "rows_approx": false,
+            "hash": {
+                "code": "2605707235:4772065307",
+                "label": "1167494744:2040098660"
+            }
+        },
+        "acme_code_ref": {
+            "class": "custom",
+            "modules": "Acme/Core",
+            "engine": "InnoDB",
+            "row_format": "Dynamic",
+            "collation": "utf8mb4_general_ci",
+            "comment": "",
+            "mb": 0,
+            "auto_increment": 4,
+            "partitioning": "",
+            "columns": {
+                "id": [
+                    "int null=NO default=NULL auto_increment",
+                    "NULL/NULL"
+                ],
+                "code": [
+                    "varchar(32) null=NO default=NULL ",
+                    "utf8mb4/utf8mb4_general_ci"
+                ],
+                "manual": [
+                    "tinyint null=NO default=0 ",
+                    "NULL/NULL"
+                ]
+            },
+            "indexes": {
+                "ACME_CODE_REF_CODE": "BTREE(code)",
+                "PRIMARY": "UNIQUE BTREE(id)"
+            },
+            "fks": {
+                "ACME_CODE_REF_CODE": "(code) -> acme_code(code) on update NO ACTION on delete NO ACTION"
+            },
+            "checks": [],
+            "custom_columns": [],
+            "rows": 3,
+            "rows_approx": false,
+            "hash": {
+                "id": "816382640:7775649110",
+                "code": "2392986272:3112037694",
+                "manual": "816382640:2542337102"
+            }
+        },
+        "acme_compact": {
+            "class": "custom",
+            "modules": "Acme/Core",
+            "engine": "InnoDB",
+            "row_format": "Compact",
+            "collation": "utf8mb3_general_ci",
+            "comment": "",
+            "mb": 0,
+            "auto_increment": null,
+            "partitioning": "",
+            "columns": {
+                "id": [
+                    "int null=NO default=NULL ",
+                    "NULL/NULL"
+                ],
+                "name": [
+                    "varchar(255) null=YES default=NULL ",
+                    "utf8mb3/utf8mb3_general_ci"
+                ]
+            },
+            "indexes": {
+                "PRIMARY": "UNIQUE BTREE(id)"
+            },
+            "fks": [],
+            "checks": [],
+            "custom_columns": [],
+            "rows": 1,
+            "rows_approx": false,
+            "hash": {
+                "id": "1181505553:1181505553",
+                "name": "3182957684:3182957684"
+            }
+        },
+        "acme_frontend_action": {
+            "class": "custom",
+            "modules": "Acme/Core",
+            "engine": "InnoDB",
+            "row_format": "Dynamic",
+            "collation": "utf8mb3_general_ci",
+            "comment": "",
+            "mb": 0,
+            "auto_increment": 3,
+            "partitioning": "",
+            "columns": {
+                "action_id": [
+                    "int unsigned null=NO default=NULL auto_increment",
+                    "NULL/NULL"
+                ],
+                "product_id": [
+                    "int unsigned null=NO default=NULL ",
+                    "NULL/NULL"
+                ],
+                "is_active": [
+                    "smallint null=NO default=1 ",
+                    "NULL/NULL"
+                ]
+            },
+            "indexes": {
+                "ACME_FA_PRODUCT": "BTREE(product_id)",
+                "PRIMARY": "UNIQUE BTREE(action_id)"
+            },
+            "fks": {
+                "ACME_FA_PRODUCT": "(product_id) -> catalog_product_entity(entity_id) on update NO ACTION on delete CASCADE"
+            },
+            "checks": [],
+            "custom_columns": [],
+            "rows": 2,
+            "rows_approx": false,
+            "hash": {
+                "action_id": "2605707235:4891611139",
+                "product_id": "2605707235:4891611139",
+                "is_active": "38190681:2325167705"
+            }
+        },
+        "acme_gipk": {
+            "class": "custom",
+            "modules": "Acme/Core",
+            "engine": "InnoDB",
+            "row_format": "Dynamic",
+            "collation": "utf8mb3_general_ci",
+            "comment": "",
+            "mb": 0,
+            "auto_increment": 2,
+            "partitioning": "",
+            "columns": {
+                "my_row_id": [
+                    "bigint unsigned null=NO default=NULL auto_increment INVISIBLE",
+                    "NULL/NULL"
+                ],
+                "a": [
+                    "int null=YES default=NULL ",
+                    "NULL/NULL"
+                ]
+            },
+            "indexes": {
+                "PRIMARY": "UNIQUE BTREE(my_row_id)"
+            },
+            "fks": [],
+            "checks": [],
+            "custom_columns": [],
+            "rows": 1,
+            "rows_approx": false,
+            "hash": {
+                "my_row_id": "1181505553:1181505553",
+                "a": "2937060644:2937060644"
+            }
+        },
+        "acme_log": {
+            "class": "custom",
+            "modules": "Acme/Core",
+            "engine": "InnoDB",
+            "row_format": "Dynamic",
+            "collation": "utf8mb3_general_ci",
+            "comment": "",
+            "mb": 0,
+            "auto_increment": null,
+            "partitioning": "",
+            "columns": {
+                "msg": [
+                    "varchar(255) null=YES default=NULL ",
+                    "utf8mb4/utf8mb4_general_ci"
+                ],
+                "created_at": [
+                    "timestamp null=YES default=CURRENT_TIMESTAMP DEFAULT_GENERATED",
+                    "NULL/NULL"
+                ]
+            },
+            "indexes": [],
+            "fks": [],
+            "checks": [],
+            "custom_columns": [],
+            "rows": 2,
+            "rows_approx": false,
+            "hash": {
+                "msg": "208123845:1887942601",
+                "created_at": "0:4996405830"
+            }
+        },
+        "acme_odd`name": {
+            "class": "custom",
+            "modules": "Acme/Core",
+            "engine": "InnoDB",
+            "row_format": "Dynamic",
+            "collation": "utf8mb3_general_ci",
+            "comment": "",
+            "mb": 0,
+            "auto_increment": null,
+            "partitioning": "",
+            "columns": {
+                "id": [
+                    "int null=NO default=NULL ",
+                    "NULL/NULL"
+                ],
+                "we`ird": [
+                    "varchar(10) null=YES default=NULL ",
+                    "utf8mb3/utf8mb3_general_ci"
+                ]
+            },
+            "indexes": {
+                "PRIMARY": "UNIQUE BTREE(id)"
+            },
+            "fks": [],
+            "checks": [],
+            "custom_columns": [],
+            "rows": 1,
+            "rows_approx": false,
+            "hash": {
+                "id": "1181505553:1181505553",
+                "we`ird": "816847233:816847233"
+            }
+        },
+        "acme_part": {
+            "class": "custom",
+            "modules": "Acme/Core",
+            "engine": "InnoDB",
+            "row_format": "Dynamic",
+            "collation": "utf8mb3_general_ci",
+            "comment": "",
+            "mb": 0,
+            "auto_increment": null,
+            "partitioning": "",
+            "columns": {
+                "id": [
+                    "int null=NO default=NULL ",
+                    "NULL/NULL"
+                ],
+                "created": [
+                    "date null=NO default=NULL ",
+                    "NULL/NULL"
+                ]
+            },
+            "indexes": {
+                "PRIMARY": "UNIQUE BTREE(id,created)"
+            },
+            "fks": [],
+            "checks": [],
+            "custom_columns": [],
+            "rows": 2,
+            "rows_approx": false,
+            "hash": {
+                "id": "3706013860:3776271030",
+                "created": "2911633090:5132517178"
+            }
+        },
+        "acme_tags": {
+            "class": "custom",
+            "modules": "Acme/Core",
+            "engine": "InnoDB",
+            "row_format": "Dynamic",
+            "collation": "utf8mb3_general_ci",
+            "comment": "",
+            "mb": 0,
+            "auto_increment": 1,
+            "partitioning": "",
+            "columns": {
+                "tag_id": [
+                    "int unsigned null=NO default=NULL auto_increment",
+                    "NULL/NULL"
+                ],
+                "store": [
+                    "smallint unsigned null=NO default=NULL ",
+                    "NULL/NULL"
+                ]
+            },
+            "indexes": {
+                "ACME_TAGS_STORE": "BTREE(store)",
+                "PRIMARY": "UNIQUE BTREE(tag_id)"
+            },
+            "fks": {
+                "ACME_TAGS_STORE": "(store) -> store(group_id) on update NO ACTION on delete NO ACTION"
+            },
+            "checks": [],
+            "custom_columns": [],
+            "rows": 0,
+            "rows_approx": false,
+            "hash": {
+                "tag_id": "0:0",
+                "store": "0:0"
+            }
+        },
+        "acme_wide": {
+            "class": "custom",
+            "modules": "Acme/Core",
+            "engine": "InnoDB",
+            "row_format": "Dynamic",
+            "collation": "utf8mb3_general_ci",
+            "comment": "wide custom table",
+            "mb": 0,
+            "auto_increment": 2,
+            "partitioning": "",
+            "columns": {
+                "id": [
+                    "int null=NO default=NULL auto_increment",
+                    "NULL/NULL"
+                ],
+                "a": [
+                    "varchar(255) null=YES default=NULL ",
+                    "utf8mb3/utf8mb3_general_ci"
+                ],
+                "b": [
+                    "varchar(255) null=YES default=NULL ",
+                    "utf8mb3/utf8mb3_general_ci"
+                ],
+                "c": [
+                    "varchar(255) null=YES default=NULL ",
+                    "utf8mb3/utf8mb3_general_ci"
+                ],
+                "d": [
+                    "varchar(255) null=YES default=NULL ",
+                    "utf8mb3/utf8mb3_general_ci"
+                ],
+                "amount": [
+                    "decimal(12,4) null=NO default=0.0000 ",
+                    "NULL/NULL"
+                ],
+                "amount_x2": [
+                    "decimal(13,4) null=YES default=NULL VIRTUAL GENERATED AS (`amount` * 2)",
+                    "NULL/NULL"
+                ]
+            },
+            "indexes": {
+                "ACME_WIDE_A_B_C_D": "BTREE(a,b,c,d)",
+                "PRIMARY": "UNIQUE BTREE(id)"
+            },
+            "fks": [],
+            "checks": [],
+            "custom_columns": [],
+            "rows": 1,
+            "rows_approx": false,
+            "hash": {
+                "id": "1181505553:1181505553",
+                "a": "1181505553:1181505553",
+                "b": "3747940779:3747940779",
+                "c": "2825009469:2825009469",
+                "d": "906407070:906407070",
+                "amount": "3125443768:3125443768",
+                "amount_x2": "597213432:597213432"
+            }
+        },
+        "catalog_product_entity": {
+            "class": "core",
+            "modules": "Acme/Core",
+            "engine": "InnoDB",
+            "row_format": "Dynamic",
+            "collation": "utf8mb3_general_ci",
+            "comment": "",
+            "mb": 0,
+            "auto_increment": 4,
+            "partitioning": "",
+            "columns": {
+                "row_id": [
+                    "int unsigned null=NO default=NULL auto_increment",
+                    "NULL/NULL"
+                ],
+                "entity_id": [
+                    "int unsigned null=NO default=NULL ",
+                    "NULL/NULL"
+                ],
+                "created_in": [
+                    "bigint unsigned null=NO default=1 ",
+                    "NULL/NULL"
+                ],
+                "updated_in": [
+                    "bigint unsigned null=NO default=2147483647 ",
+                    "NULL/NULL"
+                ],
+                "sku": [
+                    "varchar(64) null=NO default=NULL ",
+                    "utf8mb4/utf8mb4_general_ci"
+                ]
+            },
+            "indexes": {
+                "CPE_ENTITY_ID_CREATED_IN_UPDATED_IN": "BTREE(entity_id,created_in,updated_in)",
+                "CPE_SKU_LOWER": "BTREE((lower(`sku`)))",
+                "PRIMARY": "UNIQUE BTREE(row_id)"
+            },
+            "fks": [],
+            "checks": [],
+            "custom_columns": [
+                "sku"
+            ],
+            "rows": null,
+            "rows_approx": false,
+            "hash": null
+        },
+        "eav_attribute_option_value": {
+            "class": "core",
+            "modules": "",
+            "engine": "InnoDB",
+            "row_format": "Dynamic",
+            "collation": "utf8mb3_general_ci",
+            "comment": "",
+            "mb": 0,
+            "auto_increment": 4,
+            "partitioning": "",
+            "columns": {
+                "value_id": [
+                    "int unsigned null=NO default=NULL auto_increment",
+                    "NULL/NULL"
+                ],
+                "option_id": [
+                    "int unsigned null=NO default=NULL ",
+                    "NULL/NULL"
+                ],
+                "store_id": [
+                    "smallint unsigned null=NO default=NULL ",
+                    "NULL/NULL"
+                ],
+                "value": [
+                    "varchar(255) null=YES default=NULL ",
+                    "utf8mb3/utf8mb3_general_ci"
+                ]
+            },
+            "indexes": {
+                "PRIMARY": "UNIQUE BTREE(value_id)"
+            },
+            "fks": [],
+            "checks": [],
+            "custom_columns": [],
+            "rows": null,
+            "rows_approx": false,
+            "hash": null
+        },
+        "legacy_undeclared": {
+            "class": "custom",
+            "modules": "packages/legacy",
+            "engine": "InnoDB",
+            "row_format": "Dynamic",
+            "collation": "utf8mb3_general_ci",
+            "comment": "",
+            "mb": 0,
+            "auto_increment": null,
+            "partitioning": "",
+            "columns": {
+                "id": [
+                    "int null=NO default=NULL ",
+                    "NULL/NULL"
+                ],
+                "v": [
+                    "text null=YES default=NULL ",
+                    "utf8mb3/utf8mb3_general_ci"
+                ]
+            },
+            "indexes": {
+                "PRIMARY": "UNIQUE BTREE(id)"
+            },
+            "fks": [],
+            "checks": [],
+            "custom_columns": [],
+            "rows": 1,
+            "rows_approx": false,
+            "hash": {
+                "id": "1181505553:1181505553",
+                "v": "3334192309:3334192309"
+            }
+        },
+        "sequence_order_1": {
+            "class": "sequence",
+            "modules": "",
+            "engine": "InnoDB",
+            "row_format": "Dynamic",
+            "collation": "utf8mb3_general_ci",
+            "comment": "",
+            "mb": 0,
+            "auto_increment": 3,
+            "partitioning": "",
+            "columns": {
+                "sequence_value": [
+                    "int unsigned null=NO default=NULL auto_increment",
+                    "NULL/NULL"
+                ]
+            },
+            "indexes": {
+                "PRIMARY": "UNIQUE BTREE(sequence_value)"
+            },
+            "fks": [],
+            "checks": [],
+            "custom_columns": [],
+            "rows": 2,
+            "rows_approx": false,
+            "hash": {
+                "sequence_value": "2605707235:4891611139"
+            }
+        },
+        "store": {
+            "class": "core",
+            "modules": "",
+            "engine": "InnoDB",
+            "row_format": "Dynamic",
+            "collation": "utf8mb3_general_ci",
+            "comment": "",
+            "mb": 0,
+            "auto_increment": 3,
+            "partitioning": "",
+            "columns": {
+                "store_id": [
+                    "smallint unsigned null=NO default=NULL auto_increment",
+                    "NULL/NULL"
+                ],
+                "group_id": [
+                    "smallint unsigned null=NO default=NULL ",
+                    "NULL/NULL"
+                ],
+                "code": [
+                    "varchar(32) null=YES default=NULL ",
+                    "utf8mb4/utf8mb4_general_ci"
+                ]
+            },
+            "indexes": {
+                "PRIMARY": "UNIQUE BTREE(store_id)",
+                "STORE_GROUP_ID": "BTREE(group_id)"
+            },
+            "fks": [],
+            "checks": [],
+            "custom_columns": [],
+            "rows": null,
+            "rows_approx": false,
+            "hash": null
+        }
+    },
+    "triggers": [],
+    "routines": {
+        "EVENT acme_event": "0d634d46af0255ad1ef4617bc941d5fb definer=root@% ENABLED every=1 DAY",
+        "PROCEDURE acme_proc": "body-not-visible definer=root@% DEFINER",
+        "VIEW acme_view": "d5bac636fdd4edb583b06b52700dcb23 definer=root@% DEFINER"
+    }
+}
