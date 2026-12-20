@@ -22,10 +22,12 @@
  *     old = vendor_orig/magento/magento2-base/<src>, new = vendor/magento/magento2-base/<src>
  * For each: writes <out>/<name>.upstream.diff and <out>/<name>.merged (conflicts marked).
  *  3. leftovers: PHP files in a directory packages deploy into, in a namespace those packages use there, that no
- *     installed package ships (old or new): one ORPHAN row, the paths in <out>/orphans.txt. Every PHP file in those
+ *     installed package ships (old or new): one ORPHAN row, the paths in <out>/orphans.txt. Only files with a
+ *     Magento/Adobe copyright header that nothing of yours uses (CUSTOM_PATHS, app/etc, composer.json files/classmap,
+ *     the other files there): a KEPT row names each other one and why. Every PHP file in those
  *     directories that no package ships, whatever its namespace, goes to <out>/unshipped-php.txt (steps 20/30 lint them).
  * SUMMARY.txt rows: MERGE / CONFL (upstream changed), KEEP (yours differs, upstream unchanged), OK, GONE, SKIP,
- * ORPHAN, ERROR, ????. "composer overwrote it: restore <name>.merged" = the deployed file is now the new vendor copy, not yours.
+ * ORPHAN, KEPT, ERROR, ????. "composer overwrote it: restore <name>.merged" = the deployed file is now the new vendor copy, not yours.
  * Binary files (images) are not merged: if upstream changed one you also changed, CONFL "binary", <name>.merged = yours.
  * The merge runs `git merge-file`, or `diff3 -m` + `diff -u` (diffutils) where git is not installed.
  * Nothing in the project is modified: copy the .merged file over your fork after review.
@@ -200,7 +202,7 @@ foreach ($c['autoload']['exclude-from-classmap'] ?? [] as $p) {
 // 2. edited files deployed from magento2-base
 $base = "$root/vendor_orig/magento/magento2-base";
 $inGit = USE_GIT && trim((string)shell_exec('git -C ' . escapeshellarg($root) . ' rev-parse --is-inside-work-tree 2>/dev/null')) === 'true';
-$lost = 0; $seen = [];
+$lost = 0; $seen = $yours = [];
 foreach (deployed($base) as $dest => $src) {
     $old = "$base/$src"; $new = "$root/vendor/magento/magento2-base/$src";
     $fromWorking = false;
@@ -220,6 +222,7 @@ foreach (deployed($base) as $dest => $src) {
     if ($mine === null || ($mine === '' && !isset($preFiles[$dest]))) continue; // an emptied file in the snapshot is an edit
     if ($fromWorking && $mine === content($new)) { $lost++; continue; } // composer's copy: an edit, if there was one, is gone
     if ($mine === file_get_contents($old)) continue;                    // not customized
+    $yours[$dest] = $mine; // 3. may not delete a leftover your edit uses
     $lines[] = merge($dest, $mine, $old, $new, $out, content("$root/$dest") ?? '')
         . "  (marshalled from magento2-base: composer install with magento-force=override re-deploys vendor's copy over your edit)";
 }
@@ -231,8 +234,8 @@ foreach (array_diff_key($preFiles ?? [], $seen) as $dest => $_) {
 // which no installed package ships, before or after the update. Typically core classes of a much older Magento that
 // stayed in the project's repository (the Web Setup Wizard under setup/src). Nothing loads them on the old PHP; on the
 // new one a deprecated signature in such a file stops setup:di:compile.
-$nsRoot = fn(string $f): string => str_ends_with($f, '.php')
-    && preg_match('/^\s*namespace\s+\\\\?(\w+)/m', (string)@file_get_contents($f, false, null, 0, 4096), $m) ? $m[1] : '';
+// the namespace of the class PHP sees (tokens): a namespace line in a comment is not it
+$nsRoot = fn(string $f): string => str_ends_with($f, '.php') && str_contains($cls = (string)classOf($f), '\\') ? strstr($cls, '\\', true) : '';
 $shipped = function (string $vendor) use ($nsRoot): array { // [deployed dir => [namespace root => 1]], [project path => 1]
     $dirs = $files = [];
     foreach (glob("$vendor/*/*/composer.json") ?: [] as $cj) {
@@ -251,16 +254,52 @@ $shipped = function (string $vendor) use ($nsRoot): array { // [deployed dir => 
 };
 [$deployDirs, $nowShipped] = $shipped("$root/vendor");
 [, $wasShipped] = $shipped("$root/vendor_orig");
-$orphans = $unshipped = [];
+$unshipped = $cand = [];
 foreach ($deployDirs as $dir => $roots) {
     if (!$roots || !is_dir("$root/$dir") || preg_match('#^(dev|generated|var|vendor)(/|$)#', $dir)) continue;
     foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator("$root/$dir", FilesystemIterator::SKIP_DOTS)) as $f) {
         $rel = substr($f->getPathname(), strlen($root) + 1);
         if (!$f->isFile() || !str_ends_with($rel, '.php') || isset($nowShipped[$rel]) || isset($wasShipped[$rel])) continue;
         $unshipped[] = $rel; // yours or a leftover in another namespace: steps 20/30 lint these on the new PHP
-        if (isset($roots[$nsRoot($f->getPathname())])) $orphans[] = $rel;
+        if (isset($roots[$nsRoot($f->getPathname())])) $cand[$rel] = classOf($f->getPathname());
     }
 }
+// DELETE_ORPHANS=1 deletes what orphans.txt lists, so a file goes there only with proof that it is core's and unused: a
+// Magento/Adobe copyright header, not under CUSTOM_PATHS or a composer.json files/classmap entry, its class (or its
+// Factory/Proxy) named nowhere in CUSTOM_PATHS or app/etc, its short name in no file here that stays and in no deployed
+// file you edited. Each other one gets a KEPT row with the reason.
+$why = [];
+$custom = preg_split('/\s+/', trim((string)(getenv('CUSTOM_PATHS') ?: 'app/code')), -1, PREG_SPLIT_NO_EMPTY);
+$keep = array_fill_keys($custom, 'it is under CUSTOM_PATHS');
+foreach (['autoload', 'autoload-dev'] as $k) foreach (['files', 'classmap'] as $t) foreach ((array)($c[$k][$t] ?? []) as $p) $keep[explode('*', $p)[0]] = "composer.json $k.$t names it";
+foreach ($cand as $rel => $cls) {
+    foreach ($keep as $p => $w) if (($p = trim($p, '/')) === '' || str_starts_with("$rel/", "$p/")) $why[$rel] ??= $w;
+    if (!preg_match('/Copyright.*(Magento|Adobe)|See COPYING\.txt for license details/i', (string)file_get_contents("$root/$rel", false, null, 0, 4096))) $why[$rel] ??= 'it has no Magento/Adobe copyright header';
+}
+require_once __DIR__ . '/missing-classes.php'; // references(): also each name of a group import (use A\{B, C})
+$named = []; // qualified names in your files, also in strings ('A\\B') => the first file
+foreach ($cand ? [...$custom, 'app/etc'] : [] as $d) {
+    if (!is_dir("$root/$d")) continue;
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator("$root/$d", FilesystemIterator::SKIP_DOTS | FilesystemIterator::FOLLOW_SYMLINKS)) as $f) {
+        if (!preg_match('/\.(php|phtml|xml)$/', $f->getFilename())) continue;
+        preg_match_all('~\w+(?:\\\\+\w+)+~', (string)file_get_contents($f->getPathname()), $m);
+        foreach ([...$m[0], ...array_keys(references($f->getPathname()))] as $n) $named[preg_replace('~\\\\+~', '\\', $n)] ??= substr($f->getPathname(), strlen($root) + 1);
+    }
+}
+foreach ($cand as $rel => $cls) foreach ([$cls, "{$cls}Factory", "$cls\\Proxy", "$cls\\Interceptor"] as $n) if (isset($named[$n])) $why[$rel] ??= "$n is named in $named[$n]";
+// a file here that stays, or a deployed file you edited, may name a leftover: by its full name, or relative to that
+// file's namespace when the leftover is in it (a short name elsewhere is another class): that one stays as well, and so on
+$queue = [...array_keys($yours), ...array_diff($unshipped, array_keys(array_diff_key($cand, $why)))];
+$re = fn(string $n): string => '~(?<![\w\\\\])\\\\*' . implode('\\\\+', array_map(fn($p) => preg_quote($p, '~'), explode('\\', $n))) . '(?!\w)~';
+while (($s = array_shift($queue)) !== null) {
+    $src = $yours[$s] ?? (string)file_get_contents("$root/$s");
+    $ns = preg_match('/^\s*namespace\s+([\w\\\\]+)\s*[;{]/m', $src, $m) ? "$m[1]\\" : "\0";
+    foreach (array_diff_key($cand, $why) as $rel => $cls) {
+        if (preg_match($re($cls), $src) || str_starts_with($cls, $ns) && preg_match($re(substr($cls, strlen($ns))), $src)) { $why[$rel] = "it is named in $s, which stays"; $queue[] = $rel; }
+    }
+}
+foreach ($why as $rel => $w) $lines[] = "KEPT  $rel: in a core namespace and no package ships it, but $w -> not in orphans.txt, the kit never deletes it";
+$orphans = array_keys(array_diff_key($cand, $why));
 sort($orphans); sort($unshipped);
 file_put_contents("$out/orphans.txt", $orphans ? implode("\n", $orphans) . "\n" : '');
 file_put_contents("$out/unshipped-php.txt", $unshipped ? implode("\n", $unshipped) . "\n" : '');

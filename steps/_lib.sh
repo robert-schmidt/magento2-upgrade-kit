@@ -113,6 +113,7 @@ snapshot_vendor() {  # <base version>
   local base="$1" have
   if [[ "$(cat vendor_orig/.kit-base 2>/dev/null || true)" == "$base" ]]; then
     say "vendor_orig already holds $base from an earlier run: kept (delete vendor_orig to take a new snapshot)"
+    [[ -f vendor_orig/.kit-root-files ]] || echo "WARN: vendor_orig/.kit-root-files is missing (an older kit took this snapshot): missing-classes.php does not list a class the step deletes. Delete vendor_orig to take a new snapshot." >&2
     return 0
   fi
   [[ -d vendor/magento/framework ]] || { echo "vendor/ not installed: run '$COMPOSER_BIN install' on the current lock first" >&2; exit 1; }
@@ -125,6 +126,11 @@ snapshot_vendor() {  # <base version>
   rm -rf vendor_orig && cp -a vendor vendor_orig
   cp composer.json vendor_orig/.kit-base-composer.json
   if [[ -f composer.lock ]]; then cp composer.lock vendor_orig/.kit-base-composer.lock; fi
+  # the PHP files outside vendor/ now (app/code, setup/src, lib, ...): missing-classes.php counts a class of these that
+  # is deleted later (DELETE_ORPHANS, DROP_DEAD_PLUGINS) as one the old tree had
+  find . \( -path ./vendor -o -path ./vendor_orig -o -path ./generated -o -path ./var -o -path ./pub -o -path ./dev -o -name node_modules \) -prune \
+    -o -type f -name '*.php' -print > vendor_orig/.kit-root-files 2>/dev/null \
+    || echo "WARN: the list of PHP files outside vendor/ (vendor_orig/.kit-root-files) is incomplete: missing-classes.php may not list a class deleted after this point" >&2
   # files deployed from magento2-base (setup/, app/*.php, ...) that you customized get overwritten by composer
   # update: core-forks.php keeps a copy from before
   if core_forks_has_snapshot; then
@@ -137,26 +143,45 @@ snapshot_vendor() {  # <base version>
 
 # core-forks report, against the pre-update snapshot when snapshot_vendor took one
 core_forks() {  # <out-dir>
-  local pre="$MAGENTO_ROOT/vendor_orig/.kit-forks-pre"
+  local pre="$MAGENTO_ROOT/vendor_orig/.kit-forks-pre" rc=0
+  # a run that dies must not leave an earlier run's lists to delete_orphans and the lint
+  rm -f "$1/orphans.txt" "$1/unshipped-php.txt" "$1/SUMMARY.txt"
   if core_forks_has_snapshot && [[ -f $pre/manifest.json ]]; then
-    php "$KIT/bin/core-forks.php" . "$1" --pre="$pre" || true
+    php "$KIT/bin/core-forks.php" . "$1" --pre="$pre" || rc=$?
   else
-    php "$KIT/bin/core-forks.php" . "$1" || true
+    php "$KIT/bin/core-forks.php" . "$1" || rc=$?
+  fi
+  if [[ $rc != 0 ]]; then
+    rm -f "$1/orphans.txt"
+    step_fail "core-forks.php exited $rc: the forks report in $1 is incomplete, no leftover file was deleted"
   fi
 }
 
 # DELETE_ORPHANS=1: delete the leftover core files core-forks.php listed in <out-dir>/orphans.txt (no installed package
-# ships them, before or after the update, and they sit in a namespace those packages use). Default: listed only.
+# ships them, before or after the update, they sit in a namespace those packages use, carry core's copyright header and
+# nothing of yours names them). Default: listed only. With git only a file git has as it is: the others are kept, one
+# line each. Each deleted file is copied to <out-dir>/deleted/ first and named in <out-dir>/orphans-deleted.txt, which
+# a re-run only appends to (orphans.txt of a re-run no longer has them).
 delete_orphans() {  # <forks out-dir>
   [[ "${DELETE_ORPHANS:-0}" == 1 && -s "$1/orphans.txt" ]] || return 0
   local f n=0
-  while IFS= read -r f; do if [[ -n $f && -f $f ]]; then rm -f -- "$f"; n=$((n + 1)); fi; done < "$1/orphans.txt"
+  while IFS= read -r f; do
+    [[ -n $f && -f $f ]] || continue
+    if [[ $HAVE_GIT == 1 ]] && ! { git ls-files --error-unmatch -- "$f" >/dev/null 2>&1 && git diff --quiet HEAD -- "$f"; }; then
+      echo "   kept (git does not have it as it is: untracked or changed): $f"; continue
+    fi
+    if mkdir -p "$1/deleted/$(dirname "$f")" && cp -p -- "$f" "$1/deleted/$f" && rm -f -- "$f"; then
+      printf '%s\n' "$f" >> "$1/orphans-deleted.txt"; echo "   deleted: $f"; n=$((n + 1))
+    else
+      step_fail "leftover $f not deleted: copying it to $1/deleted/ or removing it failed"
+    fi
+  done < "$1/orphans.txt"
   # the lint that follows reads unshipped-php.txt: it must not name files that are gone
   if [[ -f "$1/unshipped-php.txt" ]]; then
-    grep -vxFf "$1/orphans.txt" "$1/unshipped-php.txt" > "$1/unshipped-php.txt.kept" || true
+    while IFS= read -r f; do if [[ -f $f ]]; then printf '%s\n' "$f"; fi; done < "$1/unshipped-php.txt" > "$1/unshipped-php.txt.kept"
     mv "$1/unshipped-php.txt.kept" "$1/unshipped-php.txt"
   fi
-  echo "DELETE_ORPHANS=1: $n leftover core file(s) deleted (list: $1/orphans.txt; git has them if one was yours)"
+  echo "DELETE_ORPHANS=1: $n leftover core file(s) deleted (every deletion so far: $1/orphans-deleted.txt, copies in $1/deleted/)"
 }
 
 # Preflight: can composer see <package> <version> with the configured repositories and credentials?
@@ -176,45 +201,94 @@ composer_can_see() {  # <package> <version>
   exit 1
 }
 
-# cweagans/composer-patches 1.x: every patch the log names as not applying, tried in reverse on the new vendor code.
-# Returns 1 when there is one, so a skipped patch always fails the step. With DROP_APPLIED_PATCHES=1 the entries whose
-# patch is already in the new code are taken out of extra.patches (composer config; the patch files stay): returns 2
-# when that covered every failing patch, and composer_update then runs once more.
-# ponytail: reads the 1.x log line and root extra.patches only; 2.x and patches-file stop at composer's own message
+# cweagans/composer-patches 1.x, after composer update. Returns 1, so the step fails, for every entry the log names as
+# not applied, every package extra.patches names that the new composer.lock does not have (removed, replaced or provided
+# by another package: nothing applies those entries and nothing says so), and every patched file vendor/ has at two
+# strip levels with different content (cweagans keeps the first level `patch` exits 0 at: a new file the new version ships now lands in a stray
+# b/ copy). An entry that did not apply is judged on its package as shipped: `patch` keeps the hunks and files that did
+# apply, so the package is reinstalled without plugins (nothing patched) and its patches_applied forgotten, which makes
+# the next composer update patch it again. Only a patch that applies in reverse there, whole and without fuzz, is
+# "already in the new code". With DROP_APPLIED_PATCHES=1 those entries (package + description) are taken out of
+# extra.patches (composer config; the patch files stay; each one appended to $REPORT_DIR/patches-dropped.txt): returns
+# 2 when that covered every problem, and composer_update then runs once more. URLs are printed without user:pw@ and query.
+# ponytail: reads the 1.x log lines and root extra.patches only; 2.x and patches-file stop at composer's own message
 patch_hint() {  # <composer update log>
-  grep -q 'The error was: Cannot apply patch' "$1" || return 0
   local rc=0
   php -r '
+    [$_, $log, $dropOn, $composer] = $argv;
+    $mask = fn(string $u): string => preg_replace(["~(://)[^/?#\s]*@~", "~[?#].*$~s"], ["\\1***@", "?***"], $u);
     $all = json_decode((string)file_get_contents("composer.json"), true)["extra"]["patches"] ?? [];
-    $map = [];
-    foreach ($all as $pkg => $ps) foreach ((array)$ps as $desc => $file) if (is_string($file)) $map[$file][] = [$pkg, $desc];
-    preg_match_all("/The error was: Cannot apply patch (\\S+)/", (string)file_get_contents($argv[1]), $m);
-    echo "\n!! composer patches that do not apply to the new versions (nothing was patched for them):\n";
-    $drop = []; $left = 0;
-    foreach (array_unique($m[1]) as $file) foreach ($map[$file] ?? [["?", "?"]] as [$pkg, $desc]) {
+    // cweagans logs "  - Applying patches for <pkg>", then "    <file> (<desc>)" right before the error of that one entry:
+    // the same file can be listed twice, or for another package where it did apply, and those entries are not judged
+    $failed = []; $pkg = $file = $desc = "?";
+    foreach (file($log) ?: [] as $l) {
+        $l = preg_replace("/\e\[[\d;]*m/", "", $l);
+        if (preg_match("/^\s*- Applying patches for (\S+)/", $l, $x)) [$pkg, $file, $desc] = [$x[1], "?", "?"];
+        elseif (preg_match("/^    (\S+) \((.*)\)\s*$/", $l, $x)) [$file, $desc] = [$x[1], $x[2]];
+        elseif (str_contains($l, "Could not apply patch! Skipping.")) {
+            $f = $file !== "?" ? $file : (preg_match("/Cannot apply patch (\S+)/", $l, $x) ? $x[1] : "?");
+            $failed["$pkg $desc $f"] = [$pkg, $desc, $f];
+        }
+    }
+    if ($failed) echo "\n!! composer patches that do not apply to the new versions:\n";
+    $drop = []; $left = 0; $clean = [];
+    foreach ($failed as [$pkg, $desc, $file]) {
         $upstream = false;
-        if (is_file($file) && is_dir("vendor/$pkg")) foreach ([1, 0, 2, 4] as $n) {  // the strip levels cweagans tries
-            exec("patch -R --dry-run -f -s -p$n -d " . escapeshellarg("vendor/$pkg") . " -i " . escapeshellarg(realpath($file)) . " 2>&1", $o, $rc);
-            if ($rc === 0) { $upstream = true; break; }
+        $e = $all[$pkg][$desc] ?? null;   // the log has URLs masked
+        $why = !is_string($e) || $mask($e) !== $mask($file) ? "not an entry of extra.patches in composer.json"
+            : (!is_file($file) ? "not a local file" : (!is_dir("vendor/$pkg") ? "vendor/$pkg is missing" : ""));
+        if (!$why && !isset($clean[$pkg])) {
+            passthru("$composer reinstall --no-plugins --no-scripts --no-autoloader --no-interaction " . escapeshellarg($pkg) . " 2>&1", $rr);
+            $j = $rr === 0 ? json_decode((string)file_get_contents("vendor/composer/installed.json")) : null;
+            foreach ($j->packages ?? [] as $ip) if ($ip->name === $pkg && isset($ip->extra->patches_applied)) unset($ip->extra->patches_applied);
+            $clean[$pkg] = $j && file_put_contents("vendor/composer/installed.json", json_encode($j, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+            if ($clean[$pkg]) echo "   vendor/$pkg reinstalled as shipped (no patch applied): the next composer update patches it again\n";
+        }
+        if (!$why && !$clean[$pkg]) $why = "no clean copy, $composer reinstall --no-plugins $pkg failed";
+        if (!$why) foreach ([1, 0, 2, 4] as $n) {  // the strip levels cweagans tries
+            exec("patch -R --dry-run -f -s -F0 -p$n -d " . escapeshellarg("vendor/$pkg") . " -i " . escapeshellarg(realpath($file)) . " 2>&1", $o, $rc);
+            if ($upstream = $rc === 0) break;
         }
         if ($upstream) $drop[$pkg][] = $desc; else $left++;
-        echo "   $pkg: $file ($desc)\n      ", $upstream
-            ? "already in the new code (applies in reverse on vendor/$pkg): delete this entry from extra.patches"
-            : "not in the new code and does not apply: rebase it on vendor/$pkg, or delete the entry if the bug is gone", "\n";
+        echo "   $pkg: ", $mask($file), " ($desc)\n      ", $upstream
+            ? "already in the new code (the whole patch applies in reverse on vendor/$pkg as shipped): delete this entry from extra.patches"
+            : "does not apply" . ($why ? " (not checked against the new code: $why)" : " and is not in the new code") . ": rebase it on vendor/$pkg, or delete the entry if the bug is gone", "\n";
     }
-    if ($argv[2] === "1" && $drop) {
-        foreach ($drop as $pkg => $descs) {
-            $rest = array_diff_key((array)$all[$pkg], array_flip($descs));
-            passthru($argv[3] . " config --no-interaction " . ($rest
-                ? "--json " . escapeshellarg("extra.patches.$pkg") . " " . escapeshellarg(json_encode($rest, JSON_UNESCAPED_SLASHES))
-                : "--unset " . escapeshellarg("extra.patches.$pkg")), $rc);
-            echo "   DROP_APPLIED_PATCHES=1: $pkg: ", implode(", ", $descs), $rc === 0 ? ": removed from extra.patches (the patch file stays)" : ": NOT removed (composer config failed)", "\n";
-            if ($rc !== 0) $left++;
+    $lock = json_decode((string)@file_get_contents("composer.lock"), true) ?: [];
+    foreach (array_diff(array_keys($all), array_column(array_merge($lock["packages"] ?? [], $lock["packages-dev"] ?? []), "name")) as $p) {
+        $left++;
+        echo "!! $p: extra.patches has ", count((array)$all[$p]), " entry(ies) for it, but the new composer.lock does not have it (removed, replaced or provided by another package): nothing applies them. Port them to the package that ships that code now, or delete them.\n";
+    }
+    foreach ($all as $p => $ps) foreach ((array)$ps as $d => $f) {
+        if (!is_string($f) || !is_file($f) || !is_dir("vendor/$p")) continue;
+        preg_match_all("~^\+\+\+ (\S+)~m", (string)file_get_contents($f), $m);
+        foreach (array_diff(array_unique($m[1]), ["/dev/null"]) as $t) {
+            $seg = explode("/", $t); $hit = [];
+            foreach ([0, 1, 2, 4] as $n) if (count($seg) > $n && is_file("vendor/$p/" . ($q = implode("/", array_slice($seg, $n))))) $hit[] = $q;
+            // the copies cweagans leaves at the levels it tried before the one that applied are the same file: no harm
+            if (count(array_unique(array_map(fn($q) => md5_file("vendor/$p/$q"), $hit))) < 2) continue;
+            $left++;
+            echo "!! $p: $f ($d) was applied at a wrong strip level: vendor/$p has ", implode(" and ", $hit), ". Fix the paths in the patch (or drop a file the new version ships now), then $composer reinstall $p\n";
+        }
+    }
+    if ($dropOn === "1" && $drop) {
+        foreach ($drop as $p => $descs) {
+            $rest = array_diff_key((array)$all[$p], array_flip($descs));
+            passthru("$composer config --no-interaction " . ($rest
+                ? "--json " . escapeshellarg("extra.patches.$p") . " " . escapeshellarg(json_encode($rest, JSON_UNESCAPED_SLASHES))
+                : "--unset " . escapeshellarg("extra.patches.$p")), $rc);
+            // reported as removed only when composer.json now holds exactly the other entries of that package
+            $ok = $rc === 0 && (json_decode((string)file_get_contents("composer.json"), true)["extra"]["patches"][$p] ?? []) == $rest;
+            foreach ($ok ? $descs : [] as $d) file_put_contents(getenv("REPORT_DIR") . "/patches-dropped.txt", date("c") . " $p: $d -> " . $mask($all[$p][$d]) . "\n", FILE_APPEND);
+            echo "   DROP_APPLIED_PATCHES=1: $p: ", implode(", ", $descs), $ok ? ": removed from extra.patches (the patch file stays; every entry removed so far: " . getenv("REPORT_DIR") . "/patches-dropped.txt)" : ": NOT removed (composer config failed, or composer.json still has it)", "\n";
+            if (!$ok) $left++;
         }
         if (!$left) exit(2);
     }
-    echo "   Then re-run this step (it resumes).\n";' "$1" "${DROP_APPLIED_PATCHES:-0}" "$COMPOSER_BIN" >&2 || rc=$?
-  [[ $rc == 2 ]] && return 2
+    if (!$left && !$drop) exit(0);
+    echo "   Fix composer.json, then re-run this step (it resumes).\n";
+    exit(1);' "$1" "${DROP_APPLIED_PATCHES:-0}" "$COMPOSER_BIN" >&2 || rc=$?
+  [[ $rc == 0 || $rc == 2 ]] && return $rc
   return 1
 }
 
@@ -268,10 +342,13 @@ report_major_jumps() {  # <target> <pre-update composer.lock>
     $ver = function (string $f): array {
         $l = json_decode(file_get_contents($f), true); $v = [];
         foreach (array_merge($l["packages"] ?? [], $l["packages-dev"] ?? []) as $p) $v[$p["name"]] = $p["version"];
+        // a name the lock has only through provide/replace (a library provided by a fork) counts at the version provided
+        foreach (array_merge($l["packages"] ?? [], $l["packages-dev"] ?? []) as $p) foreach (($p["provide"] ?? []) + ($p["replace"] ?? []) as $n => $pv) if (preg_match("/^v?\d+(\.\d+)+$/", (string)$pv)) $v[$n] ??= (string)$pv;
         return $v;
     };
     $a = $ver($old); $b = $ver("composer.lock");
-    $major = fn(string $v): string => preg_match("/^v?(\d+)(?:\.(\d+))?/", $v, $m) ? ($m[1] === "0" ? "0." . ($m[2] ?? "0") : $m[1]) : $v;
+    // 0.0.z: every z is a major of its own (composer reads ^0.0.5 as >=0.0.5 <0.0.6)
+    $major = fn(string $v): string => preg_match("/^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?/", $v, $m) ? ($m[1] === "0" ? "0." . ($m[2] ?? "0") . (($m[2] ?? "0") === "0" ? "." . ($m[3] ?? "0") : "") : $m[1]) : $v;
     foreach (["require", "require-dev"] as $s) foreach ($c[$s] ?? [] as $p => $want) {
         if (!str_contains($p, "/") || str_starts_with($p, "magento/") || isset($r["require"][$p]) || isset($r["require-dev"][$p])) continue;
         if (isset($a[$p], $b[$p]) && $major($a[$p]) !== $major($b[$p])) echo "  [$s] $p: {$a[$p]} -> {$b[$p]}  (constraint \"$want\")\n";
@@ -301,8 +378,10 @@ composer_update() {  # <target tag> [again = second pass after DROP_APPLIED_PATC
   # cweagans/composer-patches 1.x skips a patch that no longer applies. Left to skip on purpose: one run then names
   # every such patch, and patch_hint fails the step. (composer.json "composer-exit-on-patch-failure" still stops at the first.)
   export COMPOSER_EXIT_ON_PATCH_FAILURE=0
-  # ext-* are ignored only for lock resolution on this machine; the build's composer install checks the real image
-  if $COMPOSER_BIN update -W --no-interaction --ignore-platform-req='ext-*' ${COMPOSER_FLAGS:-} 2>&1 | tee "$log"; then rc=0; else rc=${PIPESTATUS[0]}; fi
+  # ext-* are ignored only for lock resolution on this machine; the build's composer install checks the real image.
+  # cweagans prints every patch URL as it is: user:pw@ and the query (?private_token=) are masked before the log
+  if $COMPOSER_BIN update -W --no-interaction --ignore-platform-req='ext-*' ${COMPOSER_FLAGS:-} 2>&1 \
+    | sed -u -E 's~(://)[^/?#[:space:]]*@~\1***@~g; s~(://[^[:space:]?]*)[?][^[:space:]]*~\1?***~g' | tee "$log"; then rc=0; else rc=${PIPESTATUS[0]}; fi
   if [[ $rc != 0 ]]; then advisory_hint "$log"; fi
   # a resumed run finds the lock of the earlier attempt: the resolver's own message decides first
   if grep -q 'could not be resolved to an installable set' "$log" || ! php -r '$l=json_decode(file_get_contents("composer.lock"),true); foreach($l["packages"] as $p) if($p["name"]===$argv[2]) exit($p["version"]===$argv[1]?0:1); exit(1);' "$target" "$meta"; then

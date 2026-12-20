@@ -134,13 +134,15 @@ next to it. Set, the step does it and prints one line per file; the diff is stil
 | Variable | Step | Set, the step ... |
 |---|---|---|
 | `UPGRADE_COMMAND="<Vendor_Module> <command:name>"` | 10 | installs `templates/SetupUpgradeNoImport.php` into that module of yours under that command name and registers it in the module's `di.xml` (`bin/upgrade-command.php`; §6) |
-| `DROP_APPLIED_PATCHES=1` | 20, 30 | takes a composer patch that no longer applies **because it is already in the new code** (it applies in reverse on the new vendor) out of `extra.patches` with `composer config`, then runs `composer update` once more. The patch file stays. A patch that does not apply for any other reason still stops the step. |
-| `DELETE_ORPHANS=1` | 20, 30 | deletes the leftover core files `<step>-forks/orphans.txt` lists: PHP files in a directory that packages deploy into, in a namespace those packages use, that no installed package ships before or after the update |
-| `DROP_DEAD_PLUGINS=1` | 20, 30 | deletes a class of yours that uses a class the update removed **and** is referred to only as `<plugin type="...">`, together with those `<plugin>` elements (and the `<type>` around one when nothing else is in it). `<step>-missing-classes.txt` gets a `DROPPED` line for each. Anything else that uses a removed class stays listed as `GONE`. |
+| `DROP_APPLIED_PATCHES=1` | 20, 30 | takes a composer patch entry (package + description) that no longer applies **because it is already in the new code** (the whole patch applies in reverse, without fuzz, on the package as shipped) out of `extra.patches` with `composer config`, then runs `composer update` once more. The patch file stays, and each removed entry is appended to `reports/patches-dropped.txt`. A patch that does not apply for any other reason still stops the step. |
+| `DELETE_ORPHANS=1` | 20, 30 | deletes the leftover core files `<step>-forks/orphans.txt` lists: PHP files in a directory that packages deploy into, in a namespace those packages use, that no installed package ships before or after the update, with core's copyright header, and that nothing of yours names (step 8). In a git checkout only a file git has as it is: an untracked or changed one is kept, one line each. Each deleted file is copied to `<step>-forks/deleted/` first and named in `<step>-forks/orphans-deleted.txt`, which a re-run only appends to. |
+| `DROP_DEAD_PLUGINS=1` | 20, 30 | deletes a class of yours that uses a class the update removed, **cannot be built** on the new vendor (it extends or implements a removed class, or its constructor needs one; checked with the new vendor's autoloader, without the last build's generated/code, in a child process) **and** is named nowhere but in `<plugin type="...">`, together with those `<plugin>` elements (and the `<type>` around one when nothing else is in it). `<step>-missing-classes.txt` gets a `DROPPED` line for each, and keeps it on a re-run; every other plugin that uses a removed class gets a `KEPT` line with the reason. A `<plugin>` that cannot be written: `FAILED` line, nothing changed for that plugin, the step fails. The lines go to the console too. Anything else that uses a removed class stays listed as `GONE`. |
 
 A project-only package required as `"*"` is always held at the major `composer.lock` has before the update
-(`pin` lines of `composer-sync.php`, e.g. `"*"` → `"^4.29"`): `update -W` would otherwise move it to whatever major
-exists, and a class removed there stops `setup:di:compile`. Packages from a `path` repository keep `"*"`.
+(`pin` lines of `composer-sync.php`, e.g. `"*"` → `"^4.29"`; a `0.0.z` version → `"^0.0.z"`): `update -W` would otherwise
+move it to whatever major exists, and a class removed there stops `setup:di:compile`. A name the lock has only through
+another package's `provide`/`replace` is held at the version provided. Packages from a `path` repository keep `"*"`,
+and a package the target's Magento newly requires takes Magento's constraint (an `update` line).
 
 The database tools read their own variables (`DB_*`, `UPGRADE_GUARD`, `GUARD_*`): see §7.
 
@@ -176,11 +178,11 @@ or a PHPCompatibility failure leaves a gap in the report (with a `!!` line), not
 | `fgetcsv/fputcsv/str_getcsv(...)` → `..., escape: '\\'` | Rector `AddEscapeArgumentRector` |
 | `(integer)(boolean)(double)(binary)` casts → `(int)(bool)(float)(string)` | `rules/php.php` |
 | standalone `curl_close()`, `curl_share_close()`, `finfo_close()`, `imagedestroy()`, `xml_parser_free()` removed; as the brace-less body of `if`/`else`/a loop they become `;`. An argument with a call or assignment, or a call inside an expression, stays for review. | `rules/php.php` |
-| `$r->setAccessible(...)` removed only where `$r` is provably a `ReflectionProperty`/`ReflectionMethod`: assigned by `new \ReflectionProperty(...)`/`->getProperty(...)` (or `Method`) in the statement right before, the first statement in a `foreach` over `->getProperties()`/`->getMethods()`, or the first statement of a function that takes a non-nullable `ReflectionProperty`/`ReflectionMethod`. Everything else, `$this->prop->setAccessible()` included, stays for review: on Magento DataObjects `setAccessible()` is a magic setter. | `rules/php.php` |
+| `$r->setAccessible(...)` removed only where `$r` is provably PHP's own `ReflectionProperty`/`ReflectionMethod`: assigned by `new \ReflectionProperty(...)` (or `Method`), or by `->getProperty(...)`/`->getMethod(...)` of a proven `ReflectionClass`, in the statement right before; or the first statement in a `foreach` over `->getProperties()`/`->getMethods()` of a proven `ReflectionClass`, directly or through a local list that is written once from it and used nowhere else. A proven `ReflectionClass` is `(new \ReflectionClass(...))` (or `ReflectionObject`, `ReflectionEnum`), or a local whose only write in the function is `$c = new \ReflectionClass(...);` and that is otherwise only used as `$c->`. A class name without the leading `\` counts only with `use ReflectionClass;` (in a namespace it can be a class of yours). Everything else stays for review: parameters, `$this->prop->setAccessible()`, any other getter (a project class can have its own `getProperty()`); on Magento DataObjects `setAccessible()` is a magic setter. | `rules/php.php` |
 | `utf8_encode/decode(x)` → `mb_convert_encoding(x, ...)` (exact equivalent, only with one plain argument), `socket_set_timeout` → `stream_set_timeout`, `mysqli_execute` → `mysqli_stmt_execute`. Skipped where the file imports (`use function`) or declares a function of the old or new name. | `rules/php.php` |
 | literal `$a[null]` → `$a['']` (what PHP did anyway) only where `$a` is a by-value `array` parameter used only as `$a[...]` before the match (anywhere in the function when the match can be in a loop; no `extract()`, `eval`, `include` or `$$`), or `$this->p`/`self::$p` where the class itself declares `p` as `array`. `array_key_exists(null, ...)` → `''`. Other hits stay reported: an `ArrayAccess` object receives the `null` unchanged (`ArrayObject[null] = $x` appends). | `rules/php.php` |
 | console commands: `execute(...)` → `execute(...): int`; `isEnabled()` → `isEnabled(): bool` only in a class that extends Symfony's `Command` directly (FQCN or `use` import) and whose body ends in a top-level `return`, every return being `true`/`false` or `!`/`(bool)` of one operand. Valid on Symfony 6.4, required on 7.4. Other `isEnabled()` stay `fatal` rows or are listed by `m249.symfony.isEnabled-indirect`: a non-bool return under `: bool` would be a TypeError on every `bin/magento` run on 8.3. | `rules/m249.php` |
-| "optional parameter before required" left by the nullable fix, and a bare `return;` inside `execute(...): int` → `return 1;` (in any other typed function it is printed as `manual:`) | `bin/lint-fix.php` (driven by lint output) |
+| "optional parameter before required" left by the nullable fix, and a bare `return;` inside `execute(...): int` → `return 1;` (in any other typed function it is printed as `manual:`). Each edit is kept only when the file still lints with the running PHP; else it is put back and printed as `manual:` | `bin/lint-fix.php` (driven by lint output) |
 
 Fix rules see only PHP code (§6, `scan.php`), and a fix that cannot prove its match safe leaves it alone. So whatever an
 `[autofix]` rule still lists in `10-php-rules.txt` or `10-symfony.txt` after this step is exactly what it refused, and
@@ -209,10 +211,16 @@ composer is ≥ 2.9.3. The database server stays as it is: the move to 8.4 is it
    `magento/product-enterprise-edition`). Log: `reports/composer-show-<tag>.log`.
 4. `composer update -W --ignore-platform-req='ext-*'`. Any composer failure stops the step
    (`reports/composer-update-<tag>.log`); a target that did not resolve prints `composer why-not`.
+   Patch URLs in that log and on screen are masked (no `user:pw@`, no query).
    cweagans/composer-patches 1.x patches (`extra.patches`) that no longer apply are all named in one run, each with a
-   verdict, and the step stops: "already in the new code" (the patch applies in reverse on the new `vendor/<package>`:
-   delete the entry; with `DROP_APPLIED_PATCHES=1` the step does it and updates once more) or "does not apply"
-   (rebase it). Fix `composer.json` and run the step again. Afterwards, project packages whose locked major version
+   verdict, and the step stops. Each is judged on its package as shipped: `patch` leaves the hunks that did apply in
+   `vendor/`, so the step first reinstalls that package without plugins (nothing patched; the next `composer update`
+   patches it again). "Already in the new code": the whole patch applies in reverse there, without fuzz; delete the
+   entry (with `DROP_APPLIED_PATCHES=1` the step does it and updates once more). "Does not apply": rebase it. The step
+   also stops for patches of a package the new lock no longer has (removed, replaced or provided by another package:
+   nothing applies them, and composer says nothing) and for a patched file `vendor/<package>` now has at two strip
+   levels with different content (a new file the new version ships, written by `patch` to a stray `b/` copy). Fix `composer.json` and run the
+   step again. Afterwards, project packages whose locked major version
    changed are listed as a WARN and in `reports/composer-major-<tag>.txt`: pin them and re-run (`"*"` requirements
    never get there: step 2 holds them at their locked major).
 5. `bin/config-php.php` makes `app/etc/config.php` complete (§6).
@@ -242,16 +250,22 @@ composer is ≥ 2.9.3. The database server stays as it is: the move to 8.4 is it
    (`setup/src`, ...), in the namespace those packages use there, that no installed package ships, before or after the
    update. A repository that commits `setup/src` keeps such files from Magento versions long gone (the Web Setup
    Wizard classes, for one). Nothing loads them on PHP 8.3; on 8.4 one implicit-nullable signature in such a file
-   stops `setup:di:compile`. Review the list, then delete the files (`DELETE_ORPHANS=1`: the step deletes them).
+   stops `setup:di:compile`. Only a file with Magento's or Adobe's copyright header that nothing of yours names is
+   listed: not under `CUSTOM_PATHS` or a `composer.json` `files`/`classmap` entry, its class (or its `Factory`/`Proxy`)
+   not written in `CUSTOM_PATHS` or `app/etc`, and its short name not in another file there that stays or in a deployed
+   file you edited. Each other one gets a `KEPT` row with the reason. Review the list, then delete the files
+   (`DELETE_ORPHANS=1`: the step deletes them).
 9. `bin/preferences.php` lists every core class your `di.xml` files override (`<preference>`) or intercept
    (`<plugin>`) whose upstream file changed, and flags changed constructors, changed signatures of methods you
    override, and plugin targets that no longer exist (`20-preferences/`).
 10. `bin/missing-classes.php` lists every class your code refers to that the update took away
     (`20-missing-classes.txt`): a core class Magento removed, or a class of a library that moved a major version.
     `setup:di:compile` stops at the first of them and names one per run; this is the whole list before you start.
-    With `DROP_DEAD_PLUGINS=1` a plugin class of yours that uses one of them, and is nothing but a plugin, is removed
-    with its `<plugin>` declaration (`DROPPED` lines): typically a third-party module's plugin on a core module that
-    no longer exists.
+    A class the step deleted (`DELETE_ORPHANS`, `DROP_DEAD_PLUGINS`) still counts as one the old tree had, and a stale
+    `generated/code` does not hide a removed class's `Factory` or `Proxy`.
+    With `DROP_DEAD_PLUGINS=1` a plugin class of yours that cannot be built without one of them, and is nothing but a
+    plugin, is removed with its `<plugin>` declaration (`DROPPED` lines; `KEPT` lines say why another one stays):
+    typically a third-party module's plugin on a core module that no longer exists.
 11. Lint on 8.4 of your code **and** of the packages you added on top of Magento, plus `lint-fix.php` (it also
     repairs implicit-nullable signatures in leftover files under `setup/` that no package ships).
 
@@ -332,18 +346,18 @@ All of these work on their own, not just from the steps.
 |---|---|
 | `bin/scan.php [--fix] [--only=ids] [--json=f] rules.php[,more.php] <paths>` | PCRE rule engine. Report-only rules match the file with its comments blanked. Rules with a `fix` see only PHP code: comments, strings (with their interpolations), heredoc/nowdoc and inline HTML/JS are masked, for `--fix` and for the report alike, so an `[autofix]` row left after `--fix` is a match the fix refused. A fix is applied again until the file stops changing (at most 5 passes). A rule can apply only to files that match a `when` guard. `Test/`, `tests/`, `.git` and `node_modules` are skipped below the given path. Exit 1 while findings remain. |
 | `bin/lint.sh <8.3\|8.4\|8.5> [out]` | `php -l` using that exact PHP version: parallel, one process per file, output reduced to deprecations and fatals. Symlinks under `CUSTOM_PATHS` are followed; the docker fallback mounts the project read-only at the same path, plus link targets outside it. Exit 1 when none of `CUSTOM_PATHS` exists, 3 when there is no PHP of that version and no docker. |
-| `bin/lint-fix.php <lint.txt> <root>` | Fixes what lint points at exactly: optional-before-required params (8.3/8.4 report the line where the signature starts, 8.5 the parameter's line; both are handled), and bare returns in `execute(): int`. Implicit nullable parameters (`Type $x = null` → `?Type $x = null`, a deprecation on 8.4 that stops `setup:di:compile`), outside `vendor/` only |
+| `bin/lint-fix.php <lint.txt> <root>` | Fixes what lint points at exactly: optional-before-required params (8.3/8.4 report the line where the signature starts, 8.5 the parameter's line; both are handled), and bare returns in `execute(): int`. Implicit nullable parameters (`Type $x = null` → `?Type $x = null`, a deprecation on 8.4 that stops `setup:di:compile`), outside `vendor/` only: the parameter of that exact name, never an intersection or DNF type or a union wrapped over lines (`manual:`). After each edit the file is linted with the running PHP: a parse or fatal error, or the same message again, puts the file back as it was (`manual:`, not counted as a fix); what that lint shows is fixed in the same run (`?Type $x = null` before a required parameter becomes `?Type $x`) Exit 1 when it prints a `manual:` or `missing:` line: steps 20/30 fail on it, step 10 warns |
 | `bin/composer-sync.php <composer.json> <tag> <php> [--dry-run]` | Updates the root `composer.json` (see below) |
 | `bin/config-php.php <root> [--dry-run]` | Completes and prunes the module list in `app/etc/config.php` (see below) |
 | `bin/infra.php <repo> <8.4\|8.5> <2.4.8\|2.4.9> [--dry-run]` | Rewrites PHP version references in build, CI and start files, plus `env.php` (see below) |
 | `bin/core-forks.php --snapshot <root> <dir>` (before `composer update`), `bin/core-forks.php <root> <out> [--pre=<dir>]` (after) | 3-way merge of core-file customizations onto the new vendor (see below) |
 | `CUSTOM_PATHS=... bin/preferences.php <root> <out>` | Preferences and plugins on core classes vs the new vendor (see below). Needs `vendor_orig/`. |
-| `bin/upgrade-command.php <root> <Vendor_Module> <command:name>` | Writes `templates/SetupUpgradeNoImport.php` into `app/code/<Vendor>/<Module>/Console/Command/` with that namespace and command name, and adds it to the module's `etc/di.xml`: one `<item>` in an existing `CommandListInterface` type (a second `<type>` of the same name in one file would replace the first), a new block otherwise. Running it again changes nothing. |
-| `CUSTOM_PATHS=... bin/missing-classes.php <root> [out-file]` | Classes your PHP, templates and `etc/*.xml` refer to that resolved with `vendor_orig/` and do not with the new `vendor/`: what `setup:di:compile` reports one at a time, as one list (`GONE <class> <- <file>:<line>`). Any library, not only Magento: a package that moved a major version shows up here too. Generated types (`Factory`, `Proxy`, `Interceptor`, `ExtensionInterface`, ...) count as present when their base class is. Read-only. |
+| `bin/upgrade-command.php <root> <Vendor_Module> <command:name>` | Writes `templates/SetupUpgradeNoImport.php` into `app/code/<Vendor>/<Module>/Console/Command/` with that namespace and command name, and adds it to the module's `etc/di.xml`: one `<item>` in an existing `CommandListInterface` type (a second `<type>` of the same name in one file would replace the first), a new block otherwise. When the result would not have the item inside the one `CommandListInterface` `commands` array of the file (an opening tag it does not recognise, a self-closing array), it writes nothing to `di.xml`, prints the line to add by hand and exits 1. A class that differs from the template (an older kit) is written again. Running it again changes nothing. |
+| `CUSTOM_PATHS=... bin/missing-classes.php <root> [out-file]` | Classes your PHP, templates and `etc/*.xml` refer to that resolved with `vendor_orig/` and do not with the new `vendor/`: what `setup:di:compile` reports one at a time, as one list (`GONE <class> <- <file>:<line>`). Any library, not only Magento: a package that moved a major version shows up here too. Generated types (`Factory`, `Proxy`, `Interceptor`, `ExtensionInterface`, ...) count as present when their base class is. Read-only unless `DROP_DEAD_PLUGINS=1` (see Switches). |
 | `bin/db-snapshot.php snap\|diff\|selftest` | Read-only fingerprint of the database and a diff of two (§7) |
 | `bin/guarded-upgrade.php <root> -- <command>` | Guard around `setup:upgrade` in a container start script (§7) |
 | `bin/cache-drop.php <root>` | Empties the cache without starting Magento: removes `var/cache` and `var/page_cache`, sends `FLUSHDB` to the database of every Redis/Valkey cache frontend in `env.php` (what `cache:flush` does; sessions are not touched). No PHP extension needed. A two-level cache (`remote_backend_options`) is not followed. |
-| `templates/SetupUpgradeNoImport.php` | A console command for your module: core `setup:upgrade` without its last step, `app:config:import` (§7, "The import at the end of setup:upgrade") |
+| `templates/SetupUpgradeNoImport.php` | A console command for your module: core `setup:upgrade` without its last step, `app:config:import`, with every option it was given, also those before its name (§7, "The import at the end of setup:upgrade") |
 | `bin/vendor-patch.sh <vendor/pkg>...` | Builds a composer-patches patch with the PHP 8.4/8.5 fixes for a vendor package you can't upgrade |
 | `bin/tools.sh [uph]` | Installs Rector 2.6 and PHPCompatibility 10 into `.tools/` with `COMPOSER_BIN`. With `uph`, also installs convenient/upgrade-patch-helper. |
 | `sql/preflight-mysql84.sql` | Read-only DB checks before 2.4.8 and MySQL 8.4 (§8) |
@@ -362,17 +376,19 @@ or fetched from GitHub (30 s timeout). Then, for every package in the `require` 
   `namespace` declarations, and escaped names in strings or XML. A hit keeps the package with a `keep` line and example
   files; when vendor/ can't tell (package not installed, no namespace, unreadable paths) it is kept with a `WARN`.
   `composer why-not` then decides.
-- New in the target: it adds the package.
+- New in the target: it adds the package. One you already require takes the target's constraint, with an `update` line.
 - Only yours: it keeps the package and lists it for you to check.
 
 If your `composer.json` is the slim project template, which it detects from how many git-root pins it carries, it only
 updates entries you already have. The metapackage brings in the rest.
 
 It also sets `php`, the metapackage version and `config.platform.php`, so the lock resolves for the target PHP whatever
-PHP runs composer, and updates `version` only if the file has one. Finally it applies `data/overrides-<tag>.json` (or
-the one of the nearest lower patch of the same release, e.g. `overrides-2.4.9.json` for 2.4.9-p1): known constraint
-bumps for common third-party packages that block the target, applied only when you actually require them. For example,
-`dompdf/dompdf ^2` can't install on PHP 8.5, and `^3.1` can.
+PHP runs composer. It sets `version` to the target tag only if the file has one and it names the base release (e.g.
+`2.4.7-p3` or `2.4.7` for a 2.4.7-p10 base, with a `set` line); a project's own version is kept, with a `keep` line.
+Finally it applies `data/overrides-<tag>.json` (or the one of the nearest lower patch of the same release, e.g.
+`overrides-2.4.9.json` for 2.4.9-p1): known constraint bumps for common third-party packages that block the target,
+applied only when you actually require them, and never to lower a constraint that already names a version at or above
+the override (`keep` line). For example, `dompdf/dompdf ^2` can't install on PHP 8.5, and `^3.1` can.
 
 Everything else in the file is written back as it was: key order is kept, empty objects stay `{}`, a missing
 `require-dev` is not created, and a changed section is sorted only with `config.sort-packages`. At or past the target
@@ -939,7 +955,7 @@ database tests use snapshots recorded on MySQL 8.0 and 8.4. Each file also runs 
 | `test-composer.php` | `composer-sync.php` |
 | `test-infra.php` | `infra.php`, `config-php.php` and `upgrade-command.php` |
 | `test-forks.php` | `core-forks.php`, `preferences.php`, `vendor-patch.sh`, with git, with diffutils only, and with neither |
-| `test-missing.php` | `missing-classes.php`: imports, group imports, fully qualified names, `di.xml`, generated types, `DROP_DEAD_PLUGINS` |
+| `test-missing.php` | `missing-classes.php`: imports, group imports, fully qualified names, `di.xml`, generated types, `DROP_DEAD_PLUGINS` (dropped, kept, failed, re-run) |
 | `test-db.php` | `db-snapshot.php`, the structure of `preflight-mysql84.sql`, `lint-fix.php`, `lint.sh` |
 | `test-guard.sh` | the dry-run classifier of `guarded-upgrade.php` |
 | `test-steps.sh` | `steps/*.sh`, `steps/_lib.sh`, `kit.env`, `bin/tools.sh` |

@@ -11,3 +11,14 @@ Deprecated: Nullable::one(): Implicitly marking parameter $b as nullable is depr
 Deprecated: Nullable::two(): Implicitly marking parameter $u as nullable is deprecated, the explicit nullable type must be used instead in Nullable.php on line 8
 Deprecated: Nullable::two(): Implicitly marking parameter $i as nullable is deprecated, the explicit nullable type must be used instead in Nullable.php on line 8
 Deprecated: Lib::x(): Implicitly marking parameter $z as nullable is deprecated, the explicit nullable type must be used instead in vendor/acme/lib/Lib.php on line 3
+Deprecated: Nullable2::before(): Implicitly marking parameter $bar as nullable is deprecated, the explicit nullable type must be used instead in Nullable2.php on line 4
+Deprecated: Nullable2::cased(): Implicitly marking parameter $id as nullable is deprecated, the explicit nullable type must be used instead in Nullable2.php on line 6
+Deprecated: {closure:Nullable2::map():8}(): Implicitly marking parameter $item as nullable is deprecated, the explicit nullable type must be used instead in Nullable2.php on line 8
+Deprecated: Nullable2::map(): Implicitly marking parameter $item as nullable is deprecated, the explicit nullable type must be used instead in Nullable2.php on line 8
+Deprecated: Nullable2::union(): Implicitly marking parameter $item as nullable is deprecated, the explicit nullable type must be used instead in Nullable2.php on line 10
+Deprecated: {closure:Nullable2::union():10}(): Implicitly marking parameter $item as nullable is deprecated, the explicit nullable type must be used instead in Nullable2.php on line 10
+Deprecated: {closure:Nullable2.php:14}(): Implicitly marking parameter $w as nullable is deprecated, the explicit nullable type must be used instead in Nullable2.php on line 16
+Deprecated: Refused::dnf(): Implicitly marking parameter $x as nullable is deprecated, the explicit nullable type must be used instead in Refused.php on line 4
+Deprecated: Refused::split(): Implicitly marking parameter $entity as nullable is deprecated, the explicit nullable type must be used instead in Refused.php on line 7
+Deprecated: Refused::later(): Implicitly marking parameter $item as nullable is deprecated, the explicit nullable type must be used instead in Refused.php on line 12
+Deprecated: Refused::comment(): Implicitly marking parameter $z as nullable is deprecated, the explicit nullable type must be used instead in Refused.php on line 15

@@ -30,7 +30,8 @@ sed -n '/==== summary/,$p' "$REPORT_DIR/10-php-rules.txt"
 
 say "lint 8.5 + lint-driven fixes"
 "$KIT/bin/lint.sh" 8.5 "$REPORT_DIR/10-lint-8.5.txt"
-php "$KIT/bin/lint-fix.php" "$REPORT_DIR/10-lint-8.5.txt" "$MAGENTO_ROOT" | tee "$REPORT_DIR/10-lint-fix.txt"
+php "$KIT/bin/lint-fix.php" "$REPORT_DIR/10-lint-8.5.txt" "$MAGENTO_ROOT" | tee "$REPORT_DIR/10-lint-fix.txt" \
+  || echo "WARN: lint-fix.php left signatures for you (its manual:/missing: lines above): steps 20/30 stop on them, fix them before"
 "$KIT/bin/lint.sh" 8.5 "$REPORT_DIR/10-lint-8.5-after.txt"
 # must be EMPTY: this release still runs on 8.3
 rm -f "$REPORT_DIR/10-lint-8.3-after.txt"

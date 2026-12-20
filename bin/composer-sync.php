@@ -18,12 +18,15 @@
  *   key in base, not in target    -> removed (Adobe dropped it), unless your code (CUSTOM_PATHS, default
  *                                    "app/code app/design") still uses a namespace the installed package provides,
  *                                    or vendor/ or an unreadable path can't tell: then kept, and composer why-not decides
- *   key new in target             -> added (git-root copy layout)
+ *   key new in target             -> added (git-root copy layout); one the project already requires takes the target
+ *                                    constraint (reports when it overrides a project pin)
  *   key only in project           -> kept, listed for manual compatibility check
- *                                    (required as "*": held at the major composer.lock has, e.g. "^4.29")
- * Also: php constraint, metapackage version, config.platform.php, "version" (only if the file has one),
- * then data/overrides-<target>.json ({"require": {"pkg": "^x" | null}}; else the nearest lower patch of the same
- * release, e.g. overrides-2.4.9.json for 2.4.9-p1) for project packages that block the target.
+ *                                    (required as "*": held at the major composer.lock has, e.g. "^4.29", "^0.0.5";
+ *                                    also a name the lock only has through provide/replace)
+ * Also: php constraint, metapackage version, config.platform.php, "version" (only if the file has one and it names
+ * the base release: a project's own version is kept), then data/overrides-<target>.json ({"require": {"pkg": "^x" |
+ * null}}; else the nearest lower patch of the same release, e.g. overrides-2.4.9.json for 2.4.9-p1) for project
+ * packages that block the target; never to lower a constraint that already names a version at or above the override.
  * Everything else in the file is written back unchanged (empty objects stay {}, key order is kept).
  * Never prints anything from "repositories": URLs there can carry credentials.
  */
@@ -233,6 +236,13 @@ foreach (['require', 'require-dev'] as $sec) {
                 unset($o[$pkg]);
                 $changed = true;
             }
+        } elseif (array_key_exists($pkg, $t)) {
+            // new in the target: Magento requires it now, so its constraint wins (a "*" held at the old major would block)
+            if ($ver !== $t[$pkg]) {
+                echo "  update  [$sec] $pkg: $ver -> {$t[$pkg]}  <-- project pin overridden (new in Adobe's $target)\n";
+                $o[$pkg] = $t[$pkg];
+                $changed = true;
+            }
         } else {
             $custom[] = [$sec, $pkg];
         }
@@ -252,12 +262,23 @@ foreach (['require', 'require-dev'] as $sec) {
     $c[$sec] = $o;
 }
 // project-specific constraint bumps for this target (found by trial: composer why-not / resolution errors)
+// lowest (or highest) version a constraint names; null when it names none ("*", "dev-master")
+$named = function (?string $v, bool $high = false): ?string {
+    if (!preg_match_all('/(?<![\w.])v?(\d+(?:\.\d+)*)/', (string)$v, $mm)) return null;
+    usort($mm[1], 'version_compare');
+    return $high ? end($mm[1]) : $mm[1][0];
+};
 if ($ovFile = overridesFor($target)) {
     $ovName = 'data/' . basename($ovFile);
     foreach (json_decode(file_get_contents($ovFile), true, flags: JSON_THROW_ON_ERROR) as $sec => $pkgs) {
         if ($sec[0] === '_') continue;
         foreach ($pkgs as $pkg => $ver) {
             if (!array_key_exists($pkg, $c[$sec] ?? []) || $c[$sec][$pkg] === $ver) continue; // only bump what the project actually requires
+            // never lower: a constraint that already names a version at or above the override's lowest stays
+            if ($ver !== null && ($hi = $named($c[$sec][$pkg], true)) !== null && version_compare($hi, $named($ver) ?? '0', '>=')) {
+                echo "  keep    [$sec] $pkg: {$c[$sec][$pkg]} (already at or above $ver of $ovName)\n";
+                continue;
+            }
             echo "  override[$sec] $pkg: " . ($c[$sec][$pkg] ?? '-') . " -> " . ($ver ?? 'removed') . "  ($ovName)\n";
             if ($ver === null) unset($c[$sec][$pkg]); else $c[$sec][$pkg] = $ver;
             $resort[$sec] = true;
@@ -271,12 +292,16 @@ if ($ovFile = overridesFor($target)) {
 $lock = is_file("$root/composer.lock") ? (json_decode((string)file_get_contents("$root/composer.lock"), true) ?: []) : [];
 $locked = [];
 foreach (array_merge($lock['packages'] ?? [], $lock['packages-dev'] ?? []) as $lp) {
-    if (($lp['dist']['type'] ?? '') !== 'path') $locked[$lp['name']] = (string)$lp['version'];
+    if (($lp['dist']['type'] ?? '') === 'path') continue;
+    $locked[$lp['name']] = (string)$lp['version'];
+    // a name satisfied through provide/replace (one library provided by a fork) is held at the version provided
+    foreach (($lp['provide'] ?? []) + ($lp['replace'] ?? []) as $n => $v) if (preg_match('/^v?\d+(\.\d+)+$/', (string)$v)) $locked[$n] ??= (string)$v;
 }
 foreach ($custom as [$sec, $pkg]) {
-    if (($c[$sec][$pkg] ?? null) !== '*' || !preg_match('/^v?(\d+)\.(\d+)/', $locked[$pkg] ?? '', $lm)) continue;
-    $c[$sec][$pkg] = "^$lm[1].$lm[2]";
-    echo "  pin     [$sec] $pkg: * -> ^$lm[1].$lm[2]  (composer.lock has {$locked[$pkg]}; \"*\" lets update -W move it to a new major)\n";
+    if (($c[$sec][$pkg] ?? null) !== '*' || !preg_match('/^v?(\d+)\.(\d+)(?:\.(\d+))?/', $locked[$pkg] ?? '', $lm)) continue;
+    $pin = $lm[1] === '0' && $lm[2] === '0' ? '^0.0.' . ($lm[3] ?? '0') : "^$lm[1].$lm[2]"; // ^0.0 would allow every 0.0.z, each a breaking release
+    $c[$sec][$pkg] = $pin;
+    echo "  pin     [$sec] $pkg: * -> $pin  (composer.lock has {$locked[$pkg]}; \"*\" lets update -W move it to a new major)\n";
 }
 echo "  set     php: " . ($c['require']['php'] ?? '(none)') . " -> $php\n";
 $c['require']['php'] = $php;
@@ -286,7 +311,15 @@ $c['require'][$meta] = $target;
 foreach (!empty($c['config']['sort-packages']) ? array_keys($resort) : [] as $sec) {
     uksort($c[$sec], fn($x, $y) => [!($x === 'php'), !str_starts_with($x, 'ext-') && !str_starts_with($x, 'lib-'), $x] <=> [!($y === 'php'), !str_starts_with($y, 'ext-') && !str_starts_with($y, 'lib-'), $y]);
 }
-if (array_key_exists('version', $c)) $c['version'] = preg_replace('/-p\d+$/', '', $target);
+// "version" follows Magento only when it is Magento's (the base release, as Adobe's root or an earlier run wrote it)
+if (array_key_exists('version', $c)) {
+    if (preg_match('/^\d+\.\d+\.\d+(-p\d+)?$/', (string)$c['version']) && strtok((string)$c['version'], '-') === strtok($baseTag, '-')) {
+        echo "  set     version: {$c['version']} -> $target\n";
+        $c['version'] = $target;
+    } else {
+        echo "  keep    version: {$c['version']} (not Magento's $baseTag: the project's own)\n";
+    }
+}
 // resolve the lock for the target runtime regardless of the PHP running composer
 preg_match('/(\d+\.\d+)/', $php, $m);
 $c['config']['platform']['php'] = $m[1] . '.0';
@@ -298,8 +331,9 @@ if (!empty($c['extra']['patches']) && is_array($c['extra']['patches'])) {
     echo "\ncomposer-patches (re-validate against $target; steps 20/30 fail when one no longer applies and say whether it is already in the new code):\n";
     foreach ($c['extra']['patches'] as $pkg => $ps) foreach ((array)$ps as $desc => $p) {
         $p = is_array($p) ? (string)($p['url'] ?? '') : (string)$p;
-        // credentials hide in user:pw@ and in the query (?private_token=...): both are masked
-        echo "  $pkg: $desc -> " . preg_replace(['~(://)[^/@\s]+@~', '~[?#].*$~s'], ['$1***@', '?***'], $p) . "\n";
+        // credentials hide in user:pw@ and in the query (?private_token=...): both are masked. The user part ends at the
+        // last "@" before the host, like parse_url reads it (a password can hold a raw "@")
+        echo "  $pkg: $desc -> " . preg_replace(['~(://)[^/?#\s]*@~', '~[?#].*$~s'], ['$1***@', '?***'], $p) . "\n";
     }
 }
 $forks = array_filter($c['autoload']['exclude-from-classmap'] ?? [], fn($p) => str_starts_with($p, 'vendor/'));

@@ -2,7 +2,7 @@
 class Params2
 {
     // optional-before-required, one line and multi-line
-    public function one(?Foo $a = null, $b) {}
+    public function one(?Foo $a, $b) {}
 
     public function two(
         $x,

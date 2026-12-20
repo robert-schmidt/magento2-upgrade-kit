@@ -16,11 +16,13 @@ class Refl
         foreach ((new \ReflectionClass($obj))->getProperties() as $q)
             ;
         $s = Helper::getProperty($obj, 'z');
+        $s->setAccessible(true);
         return [$p, $m, $q, $s];
     }
 
     public function typed(\ReflectionMethod $rm)
     {
+        $rm->setAccessible(true);
         return $rm;
     }
 
@@ -37,6 +39,7 @@ class Refl
     {
         foreach (['a', 'b'] as $name) {
             $prop = $reflection->getProperty($name);
+            $prop->setAccessible(true);
         }
         $prop = $factory->create();
         $prop->setAccessible(true);
@@ -57,6 +60,7 @@ class Refl
 
     public function viaParam(\ReflectionProperty $p, $obj)
     {
+        $p->setAccessible(true);
         $p = $obj->getBlock();
         $p->setAccessible(true);
         return $p;
@@ -92,6 +96,68 @@ class Refl
     {
         foreach ($methods as $method) {
             $method->setAccessible(true);
+        }
+    }
+
+    public function viaProjectGetter($schema)
+    {
+        $field = $schema->getProperty('email');
+        $field->setAccessible(true);
+        $m = Schema::getMethod('save');
+        $m->setAccessible(true);
+        foreach ($schema->getProperties() as $f) {
+            $f->setAccessible(true);
+        }
+        foreach ($this->refl()->getMethods() as $g) {
+            $g->setAccessible(true);
+        }
+    }
+
+    public function viaLocal($obj)
+    {
+        $r = new \ReflectionObject($obj);
+        $p = $r->getProperty('x');
+        foreach ($r->getMethods() as $g) {
+        }
+        $list = $r->getProperties();
+        foreach ($list as $f) {
+        }
+        return $p;
+    }
+
+    public function viaLocalNotOnce($obj, $other)
+    {
+        $r = new \ReflectionClass($obj);
+        $this->swap($r);
+        $p = $r->getProperty('x');
+        $p->setAccessible(true);
+        $s = new \ReflectionClass($obj);
+        for ($i = 0; $i < 2; $i++) {
+            $q = $s->getProperty('x');
+            $q->setAccessible(true);
+            $s = $other;
+        }
+        return [$p, $q];
+    }
+
+    public function listNotOnce($extra)
+    {
+        $a = (new \ReflectionClass($this))->getProperties();
+        array_push($a, $extra);
+        foreach ($a as $p) {
+            $p->setAccessible(true);
+        }
+        $b = (new \ReflectionClass($this))->getProperties();
+        [$b] = [[$extra]];
+        foreach ($b as $p) {
+            $p->setAccessible(true);
+        }
+        $c = (new \ReflectionClass($this))->getProperties();
+        for ($i = 0; $i < 2; $i++) {
+            foreach ($c as $p) {
+                $p->setAccessible(true);
+            }
+            $c = [$extra];
         }
     }
 

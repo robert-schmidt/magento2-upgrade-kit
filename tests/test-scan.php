@@ -83,10 +83,16 @@ $expected = [
     // not provably an array, or a literal; static::$p of a private static (20); after extract() (79); by-ref
     // param (80); written again later in the loop (87); $this->p typed array only in another class of the file (118)
     'Nul.php' => ['php85.null-offset' => [20, 39, 40, 41, 42, 43, 44, 45, 52, 61, 67, 79, 80, 87, 118]],
-    // receiver not provably Reflection* right there: $this->p (15), unknown (29-31), reassigned after the proof (42, 61),
-    // wrapped (44), ternary (46), set in one branch (52), ?-> (54), nullable typed parameter (67)
-    // foreach over a list that is written twice (87) or is a parameter (94)
-    'Refl.php' => ['php85.setAccessible' => [15, 29, 30, 31, 42, 44, 46, 52, 54, 61, 67, 87, 94], 'php85.setAccessible-expr' => [32]],
+    // receiver not provably PHP's own Reflection* right there: $this->p (15), a static getter of the project (19, 107), typed
+    // parameters (25, 63, 71), unknown (31-33), getter on a parameter (42), reassigned after the proof (45, 65), wrapped (47),
+    // ternary (49), set in one branch (55), ?-> (57), a getter on another object or a method result (105, 109, 112);
+    // foreach over a list that is written twice (91) or is a parameter (98); a local ReflectionClass passed to a call (133)
+    // or written again later in the loop (137); a list passed to array_push(), destructured, written later in the loop (148-158)
+    'Refl.php' => ['php85.setAccessible' => [15, 19, 25, 31, 32, 33, 42, 45, 47, 49, 55, 57, 63, 65, 71, 91, 98, 105, 107, 109, 112, 133, 137, 148, 153, 158],
+        'php85.setAccessible-expr' => [34]],
+    // in a namespace: a bare ReflectionProperty is the project's class (21, 27), a union type is not proof (32); the
+    // imported "use ReflectionClass;" is PHP's (fixed)
+    'ReflNs.php' => ['php85.setAccessible' => [21, 27, 32]],
     'Shadow.php' => ['php82.utf8_encode' => [11]],                                       // mb_convert_encoding imported from Acme\..
     'Utf.php' => ['php82.utf8_encode' => [24, 25, 26, 27, 29, 34]],                      // spread, named, method, namespaced, f(...)
 ];

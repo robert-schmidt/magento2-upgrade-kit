@@ -23,7 +23,7 @@ for pkg in "$@"; do
   KIT_RECTOR_STAGE=safe "$TOOLS_DIR/rector/vendor/bin/rector" process "$tmp/b" --config "$KIT_DIR/tools/rector.php" --no-progress-bar >/dev/null
   php "$KIT_DIR/bin/scan.php" --fix "$KIT_DIR/rules/php.php" "$tmp/b" >/dev/null || true
   MAGENTO_ROOT="$tmp" CUSTOM_PATHS=b "$KIT_DIR/bin/lint.sh" "${LINT_PHP:-8.5}" "$tmp/lint.txt" 2>/dev/null
-  php "$KIT_DIR/bin/lint-fix.php" "$tmp/lint.txt" "$tmp" >/dev/null
+  php "$KIT_DIR/bin/lint-fix.php" "$tmp/lint.txt" "$tmp" >/dev/null || echo "$pkg: the manual: lines above are not in the patch: fix them by hand" >&2
   rm -f "$tmp/lint.txt"
   out="$PATCH_DIR/$(echo "$pkg" | tr '/' '-')-php8x.patch"
   rc=0

@@ -19,7 +19,7 @@ use Symfony\Component\Console\Output\OutputInterface;
  *
  * Core looks the import up in the console application. A command added under that name replaces it for this process
  * only: no copy of core code (every step a later Magento adds to setup:upgrade runs here too), no plugin, no change to
- * bin/magento. Same options as setup:upgrade.
+ * bin/magento. Same options as setup:upgrade, given before or after its name.
  *
  * Install: copy into a module of yours, change the namespace and NAME, and register it in that module's etc/di.xml:
  *   <type name="Magento\Framework\Console\CommandListInterface"><arguments><argument name="commands" xsi:type="array">
@@ -63,7 +63,9 @@ class SetupUpgradeNoImport extends Command
                 . '</error>');
             return Command::FAILURE;
         }
-        $coreInput = new ArgvInput(array_merge(['', 'setup:upgrade'], array_slice($argv, $own + 1)));
+        // every token but this command's name: options given before the name (--dry-run=1 <name>) count too
+        array_splice($argv, $own, 1);
+        $coreInput = new ArgvInput(array_merge(['', 'setup:upgrade'], array_slice($argv, 1)));
         $coreInput->setInteractive($input->isInteractive());
         return $app->find('setup:upgrade')->run($coreInput, $output);
     }

@@ -252,7 +252,58 @@ $di = (string)@file_get_contents("$tmp/u/app/code/Acme/Bare/etc/di.xml");
 $ok($rc === 0 && @simplexml_load_string($di) !== false && str_contains($di, 'Acme\Bare\Console\Command\SetupUpgradeNoImport</item>'), 'upgrade-command.php creates di.xml for a module without one');
 [$out, $rc] = $uc('Acme_Nope');
 $ok($rc === 1 && !is_dir("$tmp/u/app/code/Acme/Nope"), 'upgrade-command.php: unknown module = exit 1, nothing written');
+// a class that differs from the template (an older kit) is written again, never reported as unchanged
+file_put_contents("$tmp/u/app/code/Acme/Store/Console/Command/SetupUpgradeNoImport.php", "<?php // older\n");
+[$out, $rc] = $uc('Acme_Store');
+$ok($rc === 0 && str_contains($out, 'written   ' . "$tmp/u/app/code/Acme/Store/Console/Command/SetupUpgradeNoImport.php")
+    && file_get_contents("$tmp/u/app/code/Acme/Store/Console/Command/SetupUpgradeNoImport.php") === $cls, 'upgrade-command.php writes a class that differs from the template again');
+// a command list the string search does not recognise (an extra attribute: a second <type> would be appended) or a
+// self-closing "commands" array (the item would land outside it): exit 1, di.xml untouched
+foreach (['Attr' => '<type name="Magento\Framework\Console\CommandListInterface" shared="true"><arguments><argument name="commands" xsi:type="array"></argument></arguments></type>',
+          'Closed' => '<type name="Magento\Framework\Console\CommandListInterface"><arguments><argument name="commands" xsi:type="array"/></arguments></type>'] as $mod => $type) {
+    @mkdir("$tmp/u/app/code/Acme/$mod/etc", 0777, true);
+    file_put_contents("$tmp/u/app/code/Acme/$mod/registration.php", '<?php');
+    file_put_contents("$tmp/u/app/code/Acme/$mod/etc/di.xml", $before = "<?xml version=\"1.0\"?>\n<config xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\n    $type\n</config>\n");
+    [$out, $rc] = $uc("Acme_$mod");
+    $ok($rc === 1 && file_get_contents("$tmp/u/app/code/Acme/$mod/etc/di.xml") === $before && str_contains($out, 'add this line by hand'),
+        "upgrade-command.php: command list it cannot place the item in ($mod) = exit 1, di.xml untouched");
+}
+// the generated command hands core every token but its own name, options given before the name too (Symfony finds the
+// command name behind --dry-run=1). Stubs of the few Symfony/Magento classes it touches.
+file_put_contents("$tmp/u/stubs.php", <<<'PHP'
+<?php
+namespace Symfony\Component\Console\Input { interface InputInterface {}
+    class ArgvInput implements InputInterface { public function __construct(public array $argv) {} public function setInteractive(bool $i): void {} public function isInteractive(): bool { return false; } } }
+namespace Symfony\Component\Console\Output { interface OutputInterface {} class Out implements OutputInterface { public function writeln(string $s): void { echo strip_tags($s), "\n"; } } }
+namespace Symfony\Component\Console\Command { class Command {
+    public const SUCCESS = 0; public const FAILURE = 1; private $app;
+    public function __construct(private ?string $name = null) { $this->configure(); }
+    protected function configure(): void {}
+    public function setName(string $n): static { $this->name = $n; return $this; } public function getName(): ?string { return $this->name; }
+    public function setDescription(string $d): static { return $this; } public function ignoreValidationErrors(): void {}
+    public function setApplication($a): void { $this->app = $a; } public function getApplication() { return $this->app; }
+    public function run($in, $out): int { return $this->execute($in, $out); } } }
+// core's UpgradeCommand reaches the import by $this->getApplication()->find(ConfigImportCommand::COMMAND_NAME)
+namespace Magento\Setup\Console\Command { class UpgradeCommand {} }
+namespace {
+    class App { private array $c = []; public function add($c): void { $c->setApplication($this); $this->c[$c->getName()] = $c; } public function find(string $n) { return $this->c[$n]; } }
+    class CoreUpgrade extends Symfony\Component\Console\Command\Command { protected function execute($in, $out): int { echo json_encode($in->argv), "\n"; return 0; } }
+    require $argv[1];
+    $app = new App(); $app->add(new CoreUpgrade('setup:upgrade')); $app->add($cmd = new Acme\Store\Console\Command\SetupUpgradeNoImport());
+    $_SERVER['argv'] = array_slice($argv, 2);
+    exit($cmd->run(new Symfony\Component\Console\Input\ArgvInput([]), new Symfony\Component\Console\Output\Out()));
+}
+PHP);
+$cli = fn(string $args) => run(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg("$tmp/u/stubs.php") . ' ' . escapeshellarg("$tmp/u/app/code/Acme/Store/Console/Command/SetupUpgradeNoImport.php") . " bin/magento $args");
+[$out, $rc] = $cli('--dry-run=1 -n acme:setup:upgrade --keep-generated');
+[$out2, $rc2] = $cli('acme:setup:upgrade --dry-run=1');
+$ok($rc === 0 && str_contains($out, '["","setup:upgrade","--dry-run=1","-n","--keep-generated"]') && $rc2 === 0 && str_contains($out2, '["","setup:upgrade","--dry-run=1"]'),
+    'the generated command passes core every option, also those given before its name');
 
+// the command already in the module's list under an item name of its own (registered by hand): unchanged, exit 0
+file_put_contents("$tmp/u/app/code/Acme/Store/etc/di.xml", $before = str_replace('name="setupUpgradeNoImport"', 'name="acmeSetupUpgrade"', (string)file_get_contents("$tmp/u/app/code/Acme/Store/etc/di.xml")));
+[$out, $rc] = $uc('Acme_Store');
+$ok($rc === 0 && str_contains($before, 'name="acmeSetupUpgrade"') && file_get_contents("$tmp/u/app/code/Acme/Store/etc/di.xml") === $before, 'upgrade-command.php: the command already listed under another item name = unchanged');
 exec('rm -rf ' . escapeshellarg($tmp));
 echo $fail ? "\n$fail FAILED\n" : "\nall infra checks passed\n";
 exit($fail ? 1 : 0);

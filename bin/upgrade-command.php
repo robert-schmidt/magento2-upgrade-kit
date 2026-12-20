@@ -9,7 +9,9 @@
  * Writes app/code/<Vendor>/<Module>/Console/Command/SetupUpgradeNoImport.php and adds the command to that module's
  * etc/di.xml: one <item> in its Magento\Framework\Console\CommandListInterface type when the file has one (a second
  * <type> of the same name in one file would replace the first), a new <type> block otherwise, a new di.xml when the
- * module has none. Running it again changes nothing. Step 10 calls it when UPGRADE_COMMAND is set.
+ * module has none. When the item would not end up in the one CommandListInterface "commands" array of the file, nothing
+ * is written to di.xml and it exits 1. A class that differs from the template (an older kit) is written again. Running
+ * it again changes nothing. Step 10 calls it when UPGRADE_COMMAND is set.
  * ponytail: modules under app/code only; for a module in vendor/ copy the template by hand (its header says how).
  */
 [$_, $root, $module, $name] = $argv + [null, null, null, null];
@@ -53,6 +55,16 @@ if (!str_contains($xml, ">$class<")) {
         exit(1);
     }
 }
-if (@simplexml_load_string($xml) === false) { fwrite(STDERR, "$di would not be well-formed XML after the change: nothing written to it\n"); exit(1); }
+$dom = new DOMDocument();
+if (!@$dom->loadXML($xml)) { fwrite(STDERR, "$di would not be well-formed XML after the change: nothing written to it\n"); exit(1); }
+$xp = new DOMXPath($dom);
+$xp->registerNamespace('xsi', 'http://www.w3.org/2001/XMLSchema-instance');
+$t = "/config/type[@name='Magento\\Framework\\Console\\CommandListInterface']";
+// one such type per file (config.xsd: uniqueType), and the item inside its "commands" array: anywhere else Magento
+// rejects the file or never sees the command
+if ($xp->query($t)->length !== 1 || $xp->query("$t/arguments/argument[@name='commands'][@xsi:type='array']/item[@xsi:type='object'][normalize-space(.)='$class']")->length !== 1) {
+    fwrite(STDERR, "$di: the command would not sit in the one CommandListInterface \"commands\" array of the file: nothing written to it, add this line by hand:\n  $item\n");
+    exit(1);
+}
 $write($di, $xml);
 echo "  check     bin/magento $name --dry-run=1   must print \"app:config:import skipped\"\n";

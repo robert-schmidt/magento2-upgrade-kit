@@ -14,7 +14,13 @@
  *  - "Implicitly marking parameter $x as nullable is deprecated" (8.4+; under Magento a deprecation is an exception, so
  *    one such signature stops setup:di:compile) -> `Type $x = null` becomes `?Type $x = null`, `A|B $x = null` becomes
  *    `A|B|null $x = null`: the same type PHP already used. Not in vendor/ (composer writes those files: use
- *    vendor-patch.sh or a newer release), and an intersection type is left for you.
+ *    vendor-patch.sh or a newer release); an intersection or DNF type and a union wrapped over lines are left for you.
+ *    Only the parameter of that exact name, the first one from the reported line on (8.4 reports a closure with
+ *    use(...) on its `use` line: the search starts at the closure's first line, which its name holds).
+ * Each edit is kept only when `php -l` of the running PHP then shows no parse error, no fatal error (but a further bare
+ * return that compiling now reaches) and not the message it fixed; else the file is put back and the message printed
+ * as "manual:". What that lint shows after an edit is handled in the same run (`?Type $x = null` before a required
+ * parameter, after the nullable fix, becomes `?Type $x`).
  */
 [$_, $lintFile, $root] = $argv + [null, null, null];
 if (!$lintFile || !$root) { fwrite(STDERR, "usage: php lint-fix.php <lint.txt> <root>\n"); exit(2); }
@@ -60,55 +66,80 @@ function bareReturnInExecuteInt(array $toks, int $line): ?int
     return null;
 }
 
+/** Writes $new over $file and keeps it when the running PHP lints it as the header says; else puts $old back.
+ *  What that lint shows now (lint.sh's format), or null. */
+function relint(string $file, string $old, string $new, string $msg): ?array
+{
+    file_put_contents($file, $new);
+    exec(escapeshellarg(PHP_BINARY) . ' -d error_reporting=E_ALL -d display_errors=stderr -d log_errors=0 -l ' . escapeshellarg($file) . ' 2>&1', $out, $rc);
+    $out = array_values(preg_replace('/^PHP /', '', preg_grep('/^(PHP )?(Deprecated|Fatal error|Parse error|Warning):/', $out)));
+    if (in_array($msg, $out, true) || preg_grep('/^(Parse|Fatal) error:(?! A (?:method|function) with return type must return a value in)/', $out)
+        || ($rc !== 0 && !preg_grep('/^Fatal error:/', $out))) {
+        file_put_contents($file, $old);
+        return null;
+    }
+    return $out;
+}
+
 $fixed = 0;
+$left = 0; // manual:/missing: lines: exit 1, so that the step that needs the fix fails
 $seen = [];
-foreach (file($lintFile) as $l) {
-    if (preg_match('/A (?:method|function) with return type must return a value in (.+) on line (\d+)/', $l, $m)) {
-        [, $file, $line] = $m;
-        if (isset($seen["$file:$line"])) continue;
-        $seen["$file:$line"] = 1;
-        if (!str_starts_with($file, '/')) $file = rtrim($root, '/') . '/' . $file;
-        if (!is_file($file)) { fwrite(STDERR, "missing: $file\n"); continue; }
-        $toks = token_get_all((string)file_get_contents($file));
+$now = [];  // per edited file: what its lint showed after our last edit there
+$queue = file($lintFile, FILE_IGNORE_NEW_LINES);
+// a closure's message after that of the function around it (lint.sh's sort -u under en_US.UTF-8 puts "{closure:" first):
+// on a shared line the search edits the first parameter of that name, the outer one
+usort($queue, fn($a, $b) => substr_count($a, '{closure:') <=> substr_count($b, '{closure:'));
+for ($q = 0, $given = count($queue); isset($queue[$q]); $q++) {
+    if (!preg_match('/^(.*?) in (.+) on line (\d+)$/', rtrim($queue[$q]), $m)) continue;
+    [, $what, $file, $line] = $m;
+    $inVendor = preg_match('#(^|/)vendor/#', $file);
+    if ($q < $given && !str_starts_with($file, '/')) $file = rtrim($root, '/') . '/' . $file;
+    $l = "$what in $file on line $line";
+    // past $given: queued by a lint after an edit, skipped when a later edit of that file has dealt with it already
+    if (isset($seen[$l]) || ($q >= $given && !in_array($l, $now[$file] ?? [], true))) continue;
+    $seen[$l] = 1;
+    if (preg_match('/A (?:method|function) with return type must return a value$/', $what)) {
+        if (!is_file($file)) { $left++; fwrite(STDERR, "missing: $file\n"); continue; }
+        $toks = token_get_all($old = (string)file_get_contents($file));
         $at = bareReturnInExecuteInt($toks, (int)$line);
-        if ($at === null) { fwrite(STDERR, "manual: $file:$line must return a value\n"); continue; }
+        if ($at === null) { $left++; fwrite(STDERR, "manual: $file:$line must return a value\n"); continue; }
         $toks[$at][1] .= ' 1';
-        file_put_contents($file, implode('', array_map(fn($t) => is_array($t) ? $t[1] : $t, $toks)));
-        $fixed++;
-        echo "review: $file:$line bare return -> return 1;\n";
-        continue;
-    }
-    if (preg_match('/Implicitly marking parameter \$(\w+) as nullable is deprecated.* in (.+) on line (\d+)/', $l, $m)) {
-        [, $param, $file, $line] = $m;
-        if (isset($seen["$file:$line:?$param"])) continue;
-        $seen["$file:$line:?$param"] = 1;
-        if (preg_match('#(^|/)vendor/#', $file)) { $vendor = ($vendor ?? 0) + 1; continue; }
-        if (!str_starts_with($file, '/')) $file = rtrim($root, '/') . '/' . $file;
-        if (!is_file($file)) { fwrite(STDERR, "missing: $file\n"); continue; }
+        $new = implode('', array_map(fn($t) => is_array($t) ? $t[1] : $t, $toks));
+        $label = 'must return a value';
+    } elseif (preg_match('/(Implicitly marking|Optional) parameter \$(\w+) (?:as nullable is deprecated|declared before required)/', $what, $p)) {
+        [, $kind, $param] = $p;
+        if ($kind !== 'Optional' && $inVendor) { $vendor = ($vendor ?? 0) + 1; continue; }
+        if (!is_file($file)) { $left++; fwrite(STDERR, "missing: $file\n"); continue; }
         $lines = file($file);
-        for ($i = (int)$line - 1, $n = 0; isset($lines[$i]); $i++) {  // the signature may span lines: up to its `{` or `;`
-            $new = preg_replace_callback('/(?<![?|&\\\\\w])((?:\\\\?\w+)(?:\\\\\w+)*(?:\s*[|&]\s*(?:\\\\?\w+)(?:\\\\\w+)*)*)(\s+&?\s*\$' . $param . '\s*=\s*null\b)/i',
-                fn($x) => str_contains($x[1], '&') ? $x[0] : (str_contains($x[1], '|') ? "$x[1]|null" : "?$x[1]") . $x[2], $lines[$i], 1, $n);
-            if (($n && $new !== $lines[$i]) || preg_match('/[{;]/', $lines[$i])) break;
-            $n = 0;
+        $old = implode('', $lines);
+        $from = preg_match('/\{closure:.*:(\d+)\}\(\): /', $what, $c) ? min((int)$c[1], (int)$line) : (int)$line;
+        // the signature may span lines: up to the first parameter of that name (case matters), or its `{` or `;`
+        for ($i = $from - 1, $n = 0; isset($lines[$i]); $i++) {
+            $new = $kind === 'Optional' ? preg_replace('/(\$(?-i:' . $param . '))\s*=\s*null\b/i', '$1', $lines[$i], 1, $n)
+                // not a type with null/mixed (already nullable), nor one after | & ? ) across blanks and lines (DNF, wrapped union)
+                : preg_replace_callback('/(?<![?|&\\\\\w])(?!(?:\\\\?\w+(?:\\\\\w+)*\s*[|&]\s*)*(?:null|mixed)\b)((?:\\\\?\w+)(?:\\\\\w+)*(?:\s*[|&]\s*(?:\\\\?\w+)(?:\\\\\w+)*)*)(\s+&?\s*\$(?-i:' . $param . ')\s*=\s*null\b)/i',
+                    fn($x) => str_contains($x[1][0], '&') || preg_match('/[|&?)]\s*\z/', implode('', array_slice($lines, 0, $i)) . substr($lines[$i], 0, $x[1][1]))
+                        ? $x[0][0] : (str_contains($x[1][0], '|') ? "{$x[1][0]}|null" : "?{$x[1][0]}") . $x[2][0], $lines[$i], 1, $n, PREG_OFFSET_CAPTURE);
+            if ($n || preg_match('/[{;]/', $lines[$i])) break;
         }
-        if ($n && isset($lines[$i]) && $new !== $lines[$i]) { $lines[$i] = $new; file_put_contents($file, implode('', $lines)); $fixed++; }
-        else fwrite(STDERR, "manual: $file:$line \$$param (implicit nullable: type not found on the signature, or an intersection type)\n");
+        if (!$n || $new === $lines[$i]) {
+            $left++; fwrite(STDERR, "manual: $file:$line \$$param (" . ($kind === 'Optional' ? 'default is not null' : 'implicit nullable: type not found on the signature, or an intersection/DNF type or a union over lines') . ")\n");
+            continue;
+        }
+        $lines[$i] = $new;
+        $new = implode('', $lines);
+        $label = "\$$param";
+    } else {
         continue;
     }
-    if (!preg_match('/Optional parameter \$(\w+) declared before required parameter .* in (.+) on line (\d+)/', $l, $m)) continue;
-    [, $param, $file, $line] = $m;
-    if (isset($seen["$file:$line:$param"])) continue;
-    $seen["$file:$line:$param"] = 1;
-    if (!str_starts_with($file, '/')) $file = rtrim($root, '/') . '/' . $file;
-    if (!is_file($file)) { fwrite(STDERR, "missing: $file\n"); continue; }
-    $lines = file($file);
-    for ($i = (int)$line - 1, $n = 0; isset($lines[$i]); $i++) {
-        $new = preg_replace('/(\$' . $param . ')\s*=\s*null\b/i', '$1', $lines[$i], 1, $n);
-        if ($n || preg_match('/[{;]/', $lines[$i])) break;
+    if (($out = relint($file, $old, $new, $l)) === null) {
+        $left++; fwrite(STDERR, "manual: $file:$line $label (after the edit PHP " . PHP_VERSION . " did not lint the file clean: left as it was)\n");
+        continue;
     }
-    if ($n) { $lines[$i] = $new; file_put_contents($file, implode('', $lines)); $fixed++; }
-    else fwrite(STDERR, "manual: $file:$line \$$param (default is not null)\n");
+    $fixed++;
+    if ($label === 'must return a value') echo "review: $file:$line bare return -> return 1;\n";
+    array_push($queue, ...($now[$file] = $out));
 }
 if (!empty($vendor)) echo "implicit-nullable deprecations in vendor/ left alone: $vendor (a newer release, or bin/vendor-patch.sh for an abandoned package)\n";
 echo "lint-driven fixes applied: $fixed\n";
+exit($left ? 1 : 0);

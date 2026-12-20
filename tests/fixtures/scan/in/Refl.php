@@ -101,6 +101,71 @@ class Refl
         }
     }
 
+    public function viaProjectGetter($schema)
+    {
+        $field = $schema->getProperty('email');
+        $field->setAccessible(true);
+        $m = Schema::getMethod('save');
+        $m->setAccessible(true);
+        foreach ($schema->getProperties() as $f) {
+            $f->setAccessible(true);
+        }
+        foreach ($this->refl()->getMethods() as $g) {
+            $g->setAccessible(true);
+        }
+    }
+
+    public function viaLocal($obj)
+    {
+        $r = new \ReflectionObject($obj);
+        $p = $r->getProperty('x');
+        $p->setAccessible(true);
+        foreach ($r->getMethods() as $g) {
+            $g->setAccessible(true);
+        }
+        $list = $r->getProperties();
+        foreach ($list as $f) {
+            $f->setAccessible(true);
+        }
+        return $p;
+    }
+
+    public function viaLocalNotOnce($obj, $other)
+    {
+        $r = new \ReflectionClass($obj);
+        $this->swap($r);
+        $p = $r->getProperty('x');
+        $p->setAccessible(true);
+        $s = new \ReflectionClass($obj);
+        for ($i = 0; $i < 2; $i++) {
+            $q = $s->getProperty('x');
+            $q->setAccessible(true);
+            $s = $other;
+        }
+        return [$p, $q];
+    }
+
+    public function listNotOnce($extra)
+    {
+        $a = (new \ReflectionClass($this))->getProperties();
+        array_push($a, $extra);
+        foreach ($a as $p) {
+            $p->setAccessible(true);
+        }
+        $b = (new \ReflectionClass($this))->getProperties();
+        [$b] = [[$extra]];
+        foreach ($b as $p) {
+            $p->setAccessible(true);
+        }
+        $c = (new \ReflectionClass($this))->getProperties();
+        for ($i = 0; $i < 2; $i++) {
+            foreach ($c as $p) {
+                $p->setAccessible(true);
+            }
+            $c = [$extra];
+        }
+    }
+
     private function refl(): \ReflectionClass
     {
         return new \ReflectionClass($this);

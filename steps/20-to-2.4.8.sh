@@ -38,12 +38,13 @@ say "di.xml preferences/plugins on core classes vs new vendor"
 CUSTOM_PATHS="$P" php "$KIT/bin/preferences.php" . "$REPORT_DIR/20-preferences" || true
 
 say "classes your code uses that the new vendor no longer has"
-CUSTOM_PATHS="$P" DROP_DEAD_PLUGINS="${DROP_DEAD_PLUGINS:-0}" php "$KIT/bin/missing-classes.php" . "$REPORT_DIR/20-missing-classes.txt" || true
+CUSTOM_PATHS="$P" DROP_DEAD_PLUGINS="${DROP_DEAD_PLUGINS:-0}" php "$KIT/bin/missing-classes.php" . "$REPORT_DIR/20-missing-classes.txt" \
+  || step_fail "missing-classes.php exited $?: see the lines above it (FAILED = a plugin it could not drop, nothing changed for it)"
 
 say "lint on PHP 8.4 (custom code + project-only vendor packages)"
 # plus the PHP files in core directories (setup/src, ...) that no package ships: yours, or leftovers of older versions
 CUSTOM_PATHS="$P $(project_vendor_dirs) $(tr '\n' ' ' < "$REPORT_DIR/20-forks/unshipped-php.txt" 2>/dev/null || true)" "$KIT/bin/lint.sh" 8.4 "$REPORT_DIR/20-lint-8.4.txt"
-php "$KIT/bin/lint-fix.php" "$REPORT_DIR/20-lint-8.4.txt" "$MAGENTO_ROOT"
+php "$KIT/bin/lint-fix.php" "$REPORT_DIR/20-lint-8.4.txt" "$MAGENTO_ROOT" || step_fail "lint-fix.php left signatures for you (its manual:/missing: lines above): setup:di:compile stops at each"
 
 run_uph_hint 248
 

@@ -16,7 +16,8 @@
             "magento/framework": {
                 "Fix A": "https://gitlab.example.com/api/v4/projects/7/repository/files/a.patch/raw?ref=main&private_token=glpat-SECRETTOKEN123",
                 "Fix B": "https://deploy:hunter2@raw.example.com/acme/patches/b.patch",
-                "Fix C": "patches/composer/c.patch"
+                "Fix C": "patches/composer/c.patch",
+                "Fix D": "https://deploy:Xy@9secret@raw.example.com/acme/patches/d.patch"
             }
         }
     }

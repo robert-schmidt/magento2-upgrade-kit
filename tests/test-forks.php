@@ -162,7 +162,7 @@ put("$bb/composer.json", json_encode(['name' => 'magento/magento2-base', 'extra'
 $ini = "memory_limit = 756M\nmax_execution_time = 18000\n";
 $gif = 'pub/errors/default/images/logo.gif'; $x = 'setup/src/Magento/Setup/X.php';
 $bOld = [$gif => "GIF89a\x01\x00\x01\x00\x00\x00\x00;", 'pub/errors/.user.ini' => $ini, $x => "a\nb\nc\nd\ne\nf\ng\nh\n"];
-$bMine = [$gif => "GIF89a\x02\x00\x01\x00\x00\xff\x00;", 'pub/errors/.user.ini' => '', $x => "a\nB-mine\nc\nd\ne\nf\ng\nh\n"];
+$bMine = [$gif => "GIF89a\x02\x00\x01\x00\x00\xff\x00;", 'pub/errors/.user.ini' => '', $x => "a\nB-mine \\Magento\\Setup\\Model\\Gadget\nc\nd\ne\nf\ng\nh\n"];
 $bNew = [$gif => "GIF89a\x01\x00\x03\x00\x00\x00\x00;", 'pub/errors/.user.ini' => $ini, $x => "a\nb\nc\nd\ne\nf\ng\nH-new\n"];
 foreach ($bOld as $f => $c) put("$bb/$f", $c);
 foreach ($bMine as $f => $c) put("$B/$f", $c);
@@ -170,21 +170,50 @@ put("$B/composer.json", '{}');
 run([$php, "$KIT/bin/core-forks.php", '--snapshot', $B, "$B/snap"], $env($hostPath));
 rcopy("$B/vendor", "$B/vendor_orig");
 foreach ($bNew as $f => $c) { put("$bb/$f", $c); put("$B/$f", $c); }
-// leftovers: a class in core's namespace that neither the old nor the new package ships is listed; a shipped one, a
-// class of the project in the same deployed directory and a non-PHP file are not
+// leftovers: a class in core's namespace that neither the old nor the new package ships, with core's copyright header
+// and used by nothing, is listed; a shipped one, a class of the project in the same deployed directory and a non-PHP file
+// are not. Every other class in core's namespace gets a KEPT row with the reason and stays out of orphans.txt.
 foreach (['vendor', 'vendor_orig'] as $v) put("$B/$v/magento/magento2-base/setup/src/Magento/Setup/Kept.php", "<?php\nnamespace Magento\\Setup;\nclass Kept {}\n");
 put("$B/setup/src/Magento/Setup/Kept.php", "<?php\nnamespace Magento\\Setup;\nclass Kept {}\n");
-put("$B/setup/src/Magento/Setup/Model/Cron/Old.php", "<?php\n/** leftover */\nnamespace Magento\\Setup\\Model\\Cron;\nclass Old {}\n");
-put("$B/setup/src/Acme/Setup/Mine.php", "<?php\nnamespace Acme\\Setup;\nclass Mine {}\n");
+$hdr = "<?php\n/**\n * Copyright © Magento, Inc. All rights reserved.\n * See COPYING.txt for license details.\n */\n";
+put("$B/setup/src/Magento/Setup/Model/Cron/Old.php", "{$hdr}namespace Magento\\Setup\\Model\\Cron;\nclass Old {}\n");
+put("$B/setup/src/Acme/Setup/Mine.php", "<?php\nnamespace Acme\\Setup;\nuse Acme\\Lib\\Old;\nclass Mine {}\n"); // another class Old
+put("$B/setup/src/Acme/Setup/Commented.php", "$hdr/*\nnamespace Magento\\Setup\\Legacy;  (moved)\n*/\nnamespace Acme\\Setup;\nclass Commented {}\n");
 put("$B/setup/src/Magento/Setup/old.js", "// leftover asset\n");
+$keptRows = [ // file under setup/src/Magento/Setup => [code after the header, why it is kept]
+    'Model/Cron/Status.php' => ["namespace Magento\\Setup\\Model\\Cron;\nclass Status {}", 'Magento\Setup\Model\Cron\Status is named in app/code/Acme/Shop/Model/Uses.php'],
+    'Console/Command/Reindex.php' => ["namespace Magento\\Setup\\Console\\Command;\nclass Reindex {}", 'Magento\Setup\Console\Command\Reindex is named in app/code/Acme/Shop/etc/di.xml'],
+    'Model/Cron/Grouped.php' => ["namespace Magento\\Setup\\Model\\Cron;\nclass Grouped {}", 'Magento\Setup\Model\Cron\Grouped is named in app/code/Acme/Shop/Model/Uses.php'], // a group import
+    'Model/Lazy.php' => ["namespace Magento\\Setup\\Model;\nclass Lazy {}", 'Magento\Setup\Model\LazyFactory is named in app/code/Acme/Shop/Model/Uses.php'],
+    'Patched/Mapped.php' => ["namespace Magento\\Setup\\Patched;\nclass Mapped {}", 'composer.json autoload.classmap names it'],
+    'Helpers/Filed.php' => ["namespace Magento\\Setup\\Helpers;\nclass Filed {}", 'composer.json autoload.files names it'],
+    'Custom/Thing.php' => ["namespace Magento\\Setup\\Custom;\nclass Thing {}", 'it is under CUSTOM_PATHS'],
+    'Model/NoHeader.php' => ["namespace Magento\\Setup\\Model;\nclass NoHeader { public function h() { return new Cron\\Helper(); } }", 'it has no Magento/Adobe copyright header'],
+    'Model/Cron/Helper.php' => ["namespace Magento\\Setup\\Model\\Cron;\nclass Helper { public function d() { return new Deep(); } }", 'it is named in setup/src/Magento/Setup/Model/NoHeader.php, which stays'],
+    'Model/Cron/Deep.php' => ["namespace Magento\\Setup\\Model\\Cron;\nclass Deep {}", 'it is named in setup/src/Magento/Setup/Model/Cron/Helper.php, which stays'],
+    'Model/Gadget.php' => ["namespace Magento\\Setup\\Model;\nclass Gadget {}", 'it is named in setup/src/Magento/Setup/X.php, which stays'], // your edit of a deployed file
+];
+foreach ($keptRows as $f => [$code]) put("$B/setup/src/Magento/Setup/$f", ($f === 'Model/NoHeader.php' ? "<?php\n" : $hdr) . "$code\n");
+put("$B/app/code/Acme/Shop/Model/Uses.php", "<?php\nnamespace Acme\\Shop\\Model;\n\nuse Magento\\Setup\\Model\\Cron\\Status;\nuse Magento\\Setup\\Model\\{Cron\\Grouped as G};\n\nclass Uses\n{\n"
+    . "    public function __construct(Status \$s, \$om) { \$om->get(\"Magento\\\\Setup\\\\Model\\\\LazyFactory\"); }\n}\n");
+put("$B/app/code/Acme/Shop/etc/di.xml", "<config><type name=\"Magento\\Framework\\Console\\CommandList\"><arguments><argument name=\"commands\" xsi:type=\"array\">"
+    . "<item name=\"r\" xsi:type=\"object\">Magento\\Setup\\Console\\Command\\Reindex</item></argument></arguments></type></config>\n");
+put("$B/composer.json", json_encode(['autoload' => ['classmap' => ['setup/src/Magento/Setup/Patched/'], 'files' => ['setup/src/Magento/Setup/Helpers/Filed.php']]]));
+$unshippedWant = ['setup/src/Acme/Setup/Commented.php', 'setup/src/Acme/Setup/Mine.php', 'setup/src/Magento/Setup/Model/Cron/Old.php'];
+foreach ($keptRows as $f => $_) $unshippedWant[] = "setup/src/Magento/Setup/$f";
+sort($unshippedWant);
 foreach (['host PATH' => $hostPath, 'PATH without git (diff3 -m / diff -u)' => $noGit] as $label => $path) {
     $out = "$T/b-out-" . md5($label);
-    run([$php, "$KIT/bin/core-forks.php", $B, $out, "--pre=$B/snap"], $env($path));
+    run([$php, "$KIT/bin/core-forks.php", $B, $out, "--pre=$B/snap"], $env($path, ['CUSTOM_PATHS' => 'app/code setup/src/Magento/Setup/Custom']));
     $s = $sum($out);
     check((bool)preg_match('#^ORPHAN 1 PHP file\(s\) .* e\.g\. setup/src/Magento/Setup/Model/Cron/Old\.php#m', $s)
         && @file_get_contents("$out/orphans.txt") === "setup/src/Magento/Setup/Model/Cron/Old.php\n"
-        && @file_get_contents("$out/unshipped-php.txt") === "setup/src/Acme/Setup/Mine.php\nsetup/src/Magento/Setup/Model/Cron/Old.php\n",
-        "[$label] leftover core class: ORPHAN row and orphans.txt name it and nothing else; unshipped-php.txt also has the project's own class");
+        && @file_get_contents("$out/unshipped-php.txt") === implode("\n", $unshippedWant) . "\n",
+        "[$label] leftover core class: ORPHAN row and orphans.txt name it and nothing else; unshipped-php.txt also has the project's own classes");
+    $miss = array_filter($keptRows, fn($r, $f) => !preg_match('#^KEPT  ' . preg_quote("setup/src/Magento/Setup/$f: ", '#') . '.*, but ' . preg_quote($r[1], '#') . ' -> #m', $s), ARRAY_FILTER_USE_BOTH);
+    check(!$miss && preg_match_all('/^KEPT  /m', $s) === count($keptRows) && !str_contains($s, 'Commented'),
+        "[$label] not in orphans.txt, one KEPT row with the reason each: no copyright header, CUSTOM_PATHS, composer files/classmap, named in your code"
+        . " (import, string, Factory, di.xml) or by short name in a file that stays; a namespace line in a comment does not count" . ($miss ? ': ' . implode(', ', array_keys($miss)) : ''));
     check((bool)preg_match('#^CONFL pub/errors/default/images/logo\.gif: binary, upstream changed and yours differs .* - composer overwrote it: restore pub__errors__default__images__logo\.gif\.merged#m', $s)
         && @file_get_contents("$out/pub__errors__default__images__logo.gif.merged") === $bMine[$gif] && !str_contains($s, 'ERROR'),
         "[$label] binary file: CONFL row, not merged as text, .merged = your copy byte for byte");
@@ -195,12 +224,12 @@ foreach (['host PATH' => $hostPath, 'PATH without git (diff3 -m / diff -u)' => $
 }
 // the operator restores every candidate, then re-runs: no row may ask for the restore again
 foreach ([$gif, 'pub/errors/.user.ini', $x] as $f) copy("$out/" . str_replace('/', '__', $f) . '.merged', "$B/$f");
-check(file_get_contents("$B/$x") === "a\nB-mine\nc\nd\ne\nf\ng\nH-new\n", 'restored X.php holds both edits');
+check(file_get_contents("$B/$x") === "a\nB-mine \\Magento\\Setup\\Model\\Gadget\nc\nd\ne\nf\ng\nH-new\n", 'restored X.php holds both edits');
 foreach (['host PATH' => $hostPath, 'PATH without git (diff3 -m / diff -u)' => $noGit] as $label => $path) {
-    run([$php, "$KIT/bin/core-forks.php", $B, "$T/b-rerun", "--pre=$B/snap"], $env($path));
+    run([$php, "$KIT/bin/core-forks.php", $B, "$T/b-rerun", "--pre=$B/snap"], $env($path, ['CUSTOM_PATHS' => 'app/code setup/src/Magento/Setup/Custom']));
     $s = $sum("$T/b-rerun");
-    check(substr_count($s, "\n") === 4 && str_contains($s, 'MERGE setup/src/Magento/Setup/X.php') && !str_contains($s, 'composer overwrote it'),
-        "[$label] re-run after the restore: same 3 rows plus the ORPHAN row, no restore hint");
+    check(substr_count($s, "\n") - preg_match_all('/^KEPT  /m', $s) === 4 && str_contains($s, 'MERGE setup/src/Magento/Setup/X.php') && !str_contains($s, 'composer overwrote it'),
+        "[$label] re-run after the restore: same 3 rows plus the ORPHAN row (and the KEPT rows), no restore hint");
     rmrf("$T/b-rerun");
 }
 

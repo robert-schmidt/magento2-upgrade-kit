@@ -121,11 +121,19 @@ foreach (glob("$fx/lint/*.php") as $f) {
     copy($f, "$tmp/src/" . basename($f));
 }
 [$rc, $out] = run("$php " . escapeshellarg("$kit/bin/lint-fix.php") . " $fx/lint/lint.txt $tmp/src", true);
-ok($rc === 0 && str_contains($out, 'lint-driven fixes applied: 8'), 'lint-fix: 8 fixes');
+ok($rc === 1 && str_contains($out, 'lint-driven fixes applied: 17'), 'lint-fix: 17 fixes, exit 1 for the manual:/missing: lines');
 ok(file_get_contents("$tmp/src/Nullable.php") === file_get_contents("$fx/lint/Nullable.expected.php") && str_contains($out, "manual: $tmp/src/Nullable.php:8 \$i")
     && str_contains($out, 'in vendor/ left alone: 1'), 'lint-fix: implicit nullable -> ?Type / A|B|null; intersection stays manual; vendor/ left alone');
 ok(file_get_contents("$tmp/src/Params.php") === file_get_contents("$fx/lint/Params.expected.php"), 'lint-fix: optional-before-required (one line, multi-line on 8.5)');
-ok(file_get_contents("$tmp/src/Params2.php") === file_get_contents("$fx/lint/Params2.expected.php"), 'lint-fix: multi-line signature reported on its first line (8.3/8.4)');
+ok(file_get_contents("$tmp/src/Params2.php") === file_get_contents("$fx/lint/Params2.expected.php"),
+    'lint-fix: multi-line signature reported on its first line (8.3/8.4); what the lint after an edit shows (one()) is fixed too');
+ok(file_get_contents("$tmp/src/Nullable2.php") === file_get_contents("$fx/lint/Nullable2.expected.php"),
+    'lint-fix: ?Type $x = null before a required parameter -> ?Type $x in the same run; only the parameter of that exact name; '
+    . 'a method and a closure of one line; a closure with use(...) reported on its use line (8.4)');
+$refused = ['4 $x (implicit', '7 $entity (implicit', '12 $item (implicit', '15 $z (after the edit'];
+ok(file_get_contents("$tmp/src/Refused.php") === file_get_contents("$fx/lint/Refused.php")
+    && count(array_filter($refused, fn($r) => str_contains($out, "manual: $tmp/src/Refused.php:$r"))) === 4,
+    'lint-fix: DNF type, union wrapped over lines, a refused parameter (not a later one of that name) stay manual; an edit that does not lint is put back');
 ok(file_get_contents("$tmp/src/Cmd.php") === file_get_contents("$fx/lint/Cmd.expected.php"), 'lint-fix: bare return in execute(): int -> return 1');
 ok(file_get_contents("$tmp/src/Flag.php") === file_get_contents("$fx/lint/Flag.php") && str_contains($out, 'manual: ' . "$tmp/src/Flag.php:7"),
     'lint-fix: bare return in a bool method stays manual (PHP 8.3 wording)');
@@ -134,7 +142,7 @@ ok(file_get_contents("$tmp/src/Closure.php") === file_get_contents("$fx/lint/Clo
 ok(file_get_contents("$tmp/src/IsEnabled.php") === file_get_contents("$fx/lint/IsEnabled.php") && str_contains($out, "manual: $tmp/src/IsEnabled.php:14"),
     'lint-fix: bare return in a bool method after an inner closure declared : int stays manual');
 ok(str_contains($out, "missing: $tmp/src/Missing.php"), 'lint-fix: missing file reported');
-foreach (['Params', 'Cmd', 'Closure'] as $f) {
+foreach (['Params', 'Params2', 'Cmd', 'Closure', 'Nullable2'] as $f) {
     [$rc, $o] = run("$php -d error_reporting=E_ALL -d display_errors=stderr -l " . escapeshellarg("$tmp/src/$f.php"), true);
     ok($rc === 0 && !preg_match('/Deprecated|Fatal/', $o), "lint-fix: $f.php lints clean on PHP " . PHP_VERSION);
 }

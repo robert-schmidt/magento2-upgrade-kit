@@ -6,10 +6,8 @@
 // Sources: php.net migration84/85, php-src UPGRADING (PHP-8.4, PHP-8.5), RFC deprecations_php_8_4 / _8_5.
 // Fixes are token-checked by bin/scan.php (class At): a match a fix cannot prove safe returns null and stays reported.
 
-// For the setAccessible proof (on masked code): a balanced (...), and a receiver chain without operators
-// ($a->b()::c[0], Helper::x(), (new \X(...))->y): no ternary, ??, cast, @, clone or ?->.
+// For the setAccessible proof (on masked code): a balanced (...).
 $par = '(\((?:[^()]++|(?-1))*+\))';
-$chain = '(?:\$\w+|\\\\?\w+(?:\\\\\w+)*|' . $par . ')(?:\s*(?:->|::)\s*\$?\w+|\s*' . $par . '|\s*(\[(?:[^\[\]]++|(?-1))*+\]))*';
 
 return [
     // ---------- auto-fixable, 8.3-compatible
@@ -28,24 +26,32 @@ return [
      'note' => '8.5: used inside an expression (not a standalone statement): remove by hand'],
     ['id' => 'php85.setAccessible', 'level' => 'deprecated',
      'find' => '/^[ \t]*\K(\$[\w>-]+)->setAccessible\s*\(\s*(?:true|false)?\s*\)\s*;/m',
-     'note' => '8.5: Reflection*::setAccessible() is a no-op since 8.1, now deprecated. Statement removed only where the local receiver is provably a ReflectionProperty/ReflectionMethod at that point: set by "$v = new \Reflection{Property,Method}(...);" or "$v = ...->get{Property,Method}(...);" in the statement right before (optionally behind "if ($v)"), the foreach variable of ...->get{Properties,Methods}() at the start of the loop body, or a Reflection* typed parameter at the start of the function. Anything else stays for review (on other objects it can be a real method or a magic setter)',
+     'note' => '8.5: Reflection*::setAccessible() is a no-op since 8.1, now deprecated. Statement removed only where the local receiver is provably PHP\'s own ReflectionProperty/ReflectionMethod at that point: set by "$v = new \Reflection{Property,Method}(...);" or "$v = R->get{Property,Method}(...);" in the statement right before (optionally behind "if ($v)"), or the foreach variable of R->get{Properties,Methods}() (directly, or through a local list written once from it and used only there) at the start of the loop body. R is "(new \ReflectionClass(...))" (or Object, Enum) or a local whose only write in the function is "$r = new \ReflectionClass(...);" and that is otherwise only used as "$r->". A bare class name counts only with "use ReflectionClass;". Anything else (a parameter, a property, a static or other getter) stays for review: on other objects it can be a real method or a magic setter',
      // nothing runs between that write and the call, so no other write (a branch, loop, reference) can come between
-     'fix' => function (array $m, $at) use ($par, $chain): ?string {
-         if (!preg_match('/^\$\w+$/', $m[1]) || $m[1] === '$this') return null;      // $this->p: any call can reset it
-         [$head, $body] = explode('{', $at->scope(), 2) + ['', ''];
+     'fix' => function (array $m, $at) use ($par): ?string {
+         if (!preg_match('/^\$\w+$/', $m[1]) || $m[1] === '$this' || ($scope = $at->scope()) === '') return null;  // $this->p: any call can reset it
+         $body = explode('{', $scope, 2)[1] ?? '';
+         $fn = preg_match('/\G[^{]*(\{(?:[^{}]++|(?1))*+\})/', $at->mask, $f, 0, $at->start - strlen($scope)) ? $f[0] : '';  // whole function
+         // "new X(...)" of PHP's own class X: \X, or X imported with "use X;" (in a namespace a bare X can be the project's)
+         preg_match_all('/\buse\s+\\\\?(Reflection\w+)\s*;/', $at->mask, $u);
+         $new = fn(string ...$c) => 'new\s+(?:\\\\(?:' . implode('|', $c) . ')' . (($i = array_intersect($c, $u[1])) ? '|' . implode('|', $i) : '') . ')\s*' . $par;
+         $rc = $new('ReflectionClass', 'ReflectionObject', 'ReflectionEnum');
+         // the groups of "$x = <expr>;" when that is the only write of local $x in the function and $x is named elsewhere only as
+         // "$x->", $n - 1 reads aside: no by-reference argument, destructuring, foreach/catch target, global/static, use(), later write
+         $once = fn(string $x, string $expr, int $n = 1) => !preg_match('/\$\$|\$\{|\b(?:extract|eval|include|require)(?:_once)?\b/i', $fn)
+             && preg_match_all('/' . preg_quote($x, '/') . '\b(?!\s*\??->)/', $fn) === $n
+             && preg_match('/[;{}]\s*' . preg_quote($x, '/') . '\s*=(?![=>])\s*' . $expr . '\s*;/', $fn, $w) ? $w : null;
+         $get = '(?<r>\(\s*' . $rc . '\s*\)|\$\w+)\s*->\s*get';        // R->get: R is (new \ReflectionClass(...)) or such a local
+         $isRc = fn(string $r) => $r[0] === '(' || $once($r, $rc);
          $v = preg_quote($m[1], '/');
-         $get = $chain . '\s*(?:->|::)\s*get';
-         $proved = preg_match('/(?:\A|[;{}])\s*' . $v . '\s*=(?![=>])\s*(?:new\s+\\\\?Reflection(?:Property|Method)\s*' . $par
-                 . '|' . $get . '(?:Property|Method)\s*(?=\(\s*[^\s)])' . $par . ')\s*;\s*(?:if\s*\(\s*' . $v . '\s*\)\s*[{:]?\s*)?\z/', $body)
-             || preg_match('/\bforeach\s*\(\s*' . $get . '(?:Properties|Methods)\s*' . $par . '\s*as\s+(?:\$\w+\s*=>\s*)?' . $v . '\s*\)\s*[{:]?\s*\z/', $body)
-             // foreach ($list as $v) where $list is written once in this function, from getMethods()/getProperties(),
-             // and is never taken by reference
+         $proved = (preg_match('/(?:\A|[;{}])\s*' . $v . '\s*=(?![=>])\s*(?:' . $new('ReflectionProperty', 'ReflectionMethod')
+                 . '|' . $get . '(?:Property|Method)\s*(?=\(\s*[^\s)])' . $par . ')\s*;\s*(?:if\s*\(\s*' . $v . '\s*\)\s*[{:]?\s*)?\z/', $body, $g)
+                 && (($g['r'] ?? '') === '' || $isRc($g['r'])))
+             || (preg_match('/\bforeach\s*\(\s*' . $get . '(?:Properties|Methods)\s*' . $par . '\s*as\s+(?:\$\w+\s*=>\s*)?' . $v . '\s*\)\s*[{:]?\s*\z/', $body, $g)
+                 && $isRc($g['r']))
+             // foreach ($list as $v): $list written once from R->getMethods()/getProperties(), named only there and in this foreach
              || (preg_match('/\bforeach\s*\(\s*(\$\w+)\s+as\s+(?:\$\w+\s*=>\s*)?' . $v . '\s*\)\s*[{:]?\s*\z/', $body, $f)
-                 && $f[1] !== '$this' && ($l = preg_quote($f[1], '/'))
-                 && preg_match_all('/' . $l . '\b\s*(?:(?:[-+*\/.%&|^]|\?\?|<<|>>)?=(?![=>])|\[|\+\+|--)|(?:\+\+|--|&)\s*' . $l . '\b|\bas\s+(?:\$\w+\s*=>\s*)?&?\s*' . $l . '\b|\b(?:list|extract|compact|eval|include|require)\b|\$\$/', $body) === 1
-                 && preg_match('/(?:\A|[;{}])\s*' . $l . '\s*=(?![=>])\s*' . $get . '(?:Properties|Methods)\s*' . $par . '\s*;/', $body)
-                 && !preg_match('/' . $l . '\b/', $head))
-             || ($head !== '' && trim($body) === '' && preg_match('/(?<![\w|\\\\?])\\\\?Reflection(?:Property|Method)\s+' . $v . '\b(?!\s*=)/', $head));
+                 && ($w = $once($f[1], $get . '(?:Properties|Methods)\s*' . $par, 2)) && $isRc($w['r']));
          return $proved ? $at->dropStatement() : null;
      }],
     ['id' => 'php85.setAccessible-expr', 'level' => 'deprecated',
