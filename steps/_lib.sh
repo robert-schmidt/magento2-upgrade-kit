@@ -426,9 +426,17 @@ finish_step() {
 
 # Rector with its full output in a log; a failure is reported and fails the step at the end instead of being hidden
 run_rector() {  # <stage> <log file name> <paths...>
-  local stage="$1" log="$REPORT_DIR/$2" rc
+  local stage="$1" log="$REPORT_DIR/$2" rc try
   shift 2
-  if KIT_RECTOR_STAGE="$stage" "$TOOLS_DIR/rector/vendor/bin/rector" process "$@" --config "$KIT/tools/rector.php" --no-progress-bar > "$log" 2>&1; then rc=0; else rc=$?; fi
+  for try in 1 2; do
+    if KIT_RECTOR_STAGE="$stage" "$TOOLS_DIR/rector/vendor/bin/rector" process "$@" --config "$KIT/tools/rector.php" --no-progress-bar > "$log" 2>&1; then rc=0; else rc=$?; fi
+    # "Could not process <file>": Rector's analyzer read a file while Rector itself was rewriting it (seen as
+    # "Failed to scan trailing parameter comment", different file each time). What the first run changed is on disk
+    # and stays; a second run reads files that no longer move. An error of the code itself fails twice.
+    [[ $rc != 0 && $try == 1 ]] && grep -q 'Could not process' "$log" || break
+    cp "$log" "$log.first"
+    echo "rector ($stage): $(grep -c 'Could not process' "$log") file(s) could not be processed while files were being rewritten; running it once more (first run: $log.first)"
+  done
   tail -3 "$log"
   [[ $rc == 0 ]] || step_fail "rector ($stage) exited $rc and its changes may be partial: see $log"
 }

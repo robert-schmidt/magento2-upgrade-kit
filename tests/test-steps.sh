@@ -72,6 +72,8 @@ cat > "$T/tools/rector/vendor/bin/rector" <<'EOF'
 [[ ${1:-} == --version ]] && { echo "Rector stub"; exit 0; }
 echo "rector $*" >> "$STUB_LOG"
 [[ ${STUB_RECTOR_RC:-0} == 0 ]] || echo "[ERROR] rector stub failure"
+# STUB_RECTOR_RACE=<file>: the first call fails the way Rector does when it reads a file it is rewriting
+if [[ -n "${STUB_RECTOR_RACE:-}" && ! -e "$STUB_RECTOR_RACE" ]]; then : > "$STUB_RECTOR_RACE"; echo ' [ERROR] Could not process "app/code/A.php" file, due to: "Failed to scan trailing parameter comment.".'; exit 1; fi
 exit "${STUB_RECTOR_RC:-0}"
 EOF
 printf '#!/usr/bin/env bash\n[[ ${1:-} == --version ]] && echo "PHP_CodeSniffer stub"\nexit 0\n' > "$T/tools/phpcompat/vendor/bin/phpcs"
@@ -350,6 +352,10 @@ expect "F20 step 10 exits non-zero when 10-lint-8.3-after.txt is not empty" \
 out="$(run10 STUB_RECTOR_RC=1)"; rc=$?
 expect "F20 step 10: Rector failure is logged, later reports still written, exit non-zero" \
   "$([[ $rc != 0 && $out == *"rector (safe) exited 1"* ]] && grep -q 'rector stub failure' "$T/reports10/10-rector.log" && [[ -f $T/reports10/10-lint-8.3-after.txt ]] && echo 1 || echo 0)" "$out"
+rm -f "$T/rector-race"; : > "$LOG"
+out="$(run10 STUB_RECTOR_RACE="$T/rector-race")"; rc=$?
+expect "step 10: a file Rector could not process while rewriting files gets one more run, which decides" \
+  "$([[ $rc == 0 && $out == *"running it once more"* && $(grep -c '^rector process' "$LOG") == 2 ]] && grep -q 'Could not process' "$T/reports10/10-rector.log.first" && ! grep -q 'Could not process' "$T/reports10/10-rector.log" && echo 1 || echo 0)" "$out"
 
 # --- F22: tools.sh installs with COMPOSER_BIN
 : > "$LOG"
