@@ -83,6 +83,12 @@ step_prepare() {  # <base release line, e.g. 2.4.7> <target tag>
       echo "expected magento $line, $line-pN or another patch level of $own in composer.json, found '${cur:-none}'" >&2
       exit 1
     fi
+    # the same release is a base only when it is OLDER than the target: anything else would replace the snapshot of
+    # the real base (vendor_orig) with the newer level and then find nothing to update
+    if [[ "$(release_line "$cur")" == "$own" ]] && ! php -r 'exit(version_compare($argv[1], $argv[2], "<") ? 0 : 1);' "$cur" "$target"; then
+      echo "composer.json already requires $cur, not older than $target: nothing to update. To go back to the level before this step's last run ($(cat vendor_orig/.kit-base 2>/dev/null)): cp vendor_orig/.kit-base-composer.json composer.json && cp vendor_orig/.kit-base-composer.lock composer.lock && $COMPOSER_BIN install; run this step again only if that level is older than $target" >&2
+      exit 1
+    fi
     BASE="$cur"
   fi
   need_composer

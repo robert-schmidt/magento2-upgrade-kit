@@ -134,6 +134,12 @@ rm -rf "$ROOT/vendor_orig"
 root_json 2.4.7-p10
 out="$(lib 'step_prepare 2.4.8 2.4.9; echo reached')"; rc=$?
 expect "step 30 gate still refuses 2.4.7-p10" "$([[ $rc != 0 && $out != *reached* ]] && echo 1 || echo 0)" "$out"
+# composer.json on a NEWER level than the target: refused before anything is touched (the snapshot of the real base stays)
+root_json 2.4.9-p1
+mkdir -p "$ROOT/vendor_orig" && echo 2.4.8-p5 > "$ROOT/vendor_orig/.kit-base"
+out="$(lib 'step_prepare 2.4.8 2.4.9; echo reached')"; rc=$?
+expect "a target older than composer.json is refused, the snapshot stays" "$([[ $rc != 0 && $out == *"not older than 2.4.9"* && $out != *reached* && "$(cat "$ROOT/vendor_orig/.kit-base")" == 2.4.8-p5 ]] && echo 1 || echo 0)" "$out"
+rm -rf "$ROOT/vendor_orig"
 
 # --- the cache drop never sends FLUSHDB to a database the sessions are in (a stand-in server records the commands)
 D="$(mktemp -d)"; mkdir -p "$D/root/app/etc"
@@ -155,6 +161,9 @@ for sdb in 0 1; do
   if [[ $sdb == 0 ]]; then expect "cache drop on the sessions' database: cache keys only, no FLUSHDB" "$([[ $rc == 0 && $out == *"cache keys"* ]] && grep -q '^EVAL' "$D/log" && ! grep -q FLUSHDB "$D/log" && echo 1 || echo 0)" "$out $(cat "$D/log")"
   else expect "cache drop on a database of its own: FLUSHDB" "$([[ $rc == 0 && $out == *emptied* ]] && grep -q '^FLUSHDB' "$D/log" && echo 1 || echo 0)" "$out $(cat "$D/log")"; fi
 done
+printf "<?php return ['session' => ['save' => 'redis', 'redis' => ['host' => '127.0.0.1', 'port' => %s, 'database' => 0]],\n 'cache' => ['frontend' => ['default' => ['backend' => 'redis', 'backend_options' => ['server' => '127.0.0.1', 'port' => %s, 'database' => '0']]]]];\n" "$(cat "$D/port")" "$(cat "$D/port")" > "$D/root/app/etc/env.php"
+: > "$D/log"; out="$(php "$KIT/bin/cache-drop.php" "$D/root" 2>&1)"; rc=$?
+expect "cache drop: an alias backend on the sessions' database is not touched and says so" "$([[ $rc != 0 && $out == *"NOT emptied"* && ! -s "$D/log" ]] && echo 1 || echo 0)" "$out $(cat "$D/log")"
 kill $SRV 2>/dev/null; rm -rf "$D"
 
 # --- F10: the vendor snapshot is taken once per base, never from an updated vendor

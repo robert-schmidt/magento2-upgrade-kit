@@ -42,6 +42,13 @@ foreach ($env['cache']['frontend'] ?? [] as $name => $f) {
     }
     $done["$url/$db"] = true;
     $shared = $sess && $host($sess['host'] ?? '') === $host($srv) && (int)($sess['port'] ?? 6379) === (int)($o['port'] ?? 6379) && (int)($sess['database'] ?? 0) === (int)$db;
+    // an alias ('redis', 'valkey': the 2.4.9 adapters) keeps its keys under another layout: nothing here knows which
+    // keys of a shared database are the cache's
+    if ($shared && !str_contains((string)$f['backend'], '\\') && !str_contains((string)$f['backend'], '_')) {
+        echo "cache frontend $name: database $db on $srv: NOT emptied (the sessions are in it too, and backend '{$f['backend']}' does not keep its keys under zc:*: remove its keys yourself)\n";
+        $rc = 1;
+        continue;
+    }
     $s = @stream_socket_client($url, $errno, $err, 5);
     $r = '-no connection: ' . $err;
     if ($s) {
