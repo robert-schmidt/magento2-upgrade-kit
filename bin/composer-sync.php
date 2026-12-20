@@ -20,6 +20,7 @@
  *                                    or vendor/ or an unreadable path can't tell: then kept, and composer why-not decides
  *   key new in target             -> added (git-root copy layout)
  *   key only in project           -> kept, listed for manual compatibility check
+ *                                    (required as "*": held at the major composer.lock has, e.g. "^4.29")
  * Also: php constraint, metapackage version, config.platform.php, "version" (only if the file has one),
  * then data/overrides-<target>.json ({"require": {"pkg": "^x" | null}}; else the nearest lower patch of the same
  * release, e.g. overrides-2.4.9.json for 2.4.9-p1) for project packages that block the target.
@@ -262,6 +263,20 @@ if ($ovFile = overridesFor($target)) {
             $resort[$sec] = true;
         }
     }
+}
+// A project-only package required as "*" follows `update -W` to any new major: an unrelated change inside an upgrade,
+// and a class removed there stops setup:di:compile. Held at the major composer.lock has; packages from a path
+// repository keep "*" (their version is whatever the directory says).
+// ponytail: "*" only. Other open constraints (>=1.0, @stable) are reported after the update (composer-major-<tag>.txt)
+$lock = is_file("$root/composer.lock") ? (json_decode((string)file_get_contents("$root/composer.lock"), true) ?: []) : [];
+$locked = [];
+foreach (array_merge($lock['packages'] ?? [], $lock['packages-dev'] ?? []) as $lp) {
+    if (($lp['dist']['type'] ?? '') !== 'path') $locked[$lp['name']] = (string)$lp['version'];
+}
+foreach ($custom as [$sec, $pkg]) {
+    if (($c[$sec][$pkg] ?? null) !== '*' || !preg_match('/^v?(\d+)\.(\d+)/', $locked[$pkg] ?? '', $lm)) continue;
+    $c[$sec][$pkg] = "^$lm[1].$lm[2]";
+    echo "  pin     [$sec] $pkg: * -> ^$lm[1].$lm[2]  (composer.lock has {$locked[$pkg]}; \"*\" lets update -W move it to a new major)\n";
 }
 echo "  set     php: " . ($c['require']['php'] ?? '(none)') . " -> $php\n";
 $c['require']['php'] = $php;

@@ -58,6 +58,7 @@ case "${1:-}" in
     if [[ -n ${STUB_NEW_LOCK:-} ]]; then cp "$STUB_NEW_LOCK" composer.lock; fi
     exit "${STUB_UPDATE_RC:-0}" ;;
   why-not) echo "why-not stub output" ;;
+  config) if [[ -n ${STUB_CONFIG_CLEARS:-} ]]; then : > "$STUB_CONFIG_CLEARS"; fi ;;
 esac
 exit 0
 EOF
@@ -148,6 +149,25 @@ echo '   Could not apply patch! Skipping. The error was: Cannot apply patch patc
 out="$(lib 'composer_update 2.4.8-p5; echo reached' STUB_NEW_LOCK="$T/lock-new.json" STUB_UPDATE_OUT="$T/patch-out.txt")"; rc=$?
 expect "a patch that composer skipped (exit 0) stops the step and is named" "$([[ $rc != 0 && $out != *reached* && $out == *"patches/gone.patch"* ]] && echo 1 || echo 0)" "$out"
 
+# DROP_APPLIED_PATCHES=1: a failing patch that is already in the new code leaves extra.patches and the update runs again
+mkdir -p "$ROOT/patches" "$ROOT/vendor/acme/pkg"; echo new > "$ROOT/vendor/acme/pkg/a.txt"
+printf -- '--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n' > "$ROOT/patches/in.patch"
+printf '{"name": "acme/shop", "require": {"magento/product-community-edition": "2.4.8-p5"}, "extra": {"patches": {"acme/pkg": {"fix": "patches/in.patch"}}}}\n' > "$ROOT/composer.json"
+for drop in 0 1; do
+  lock "$ROOT/composer.lock" 2.4.7-p10 1.4.0; : > "$LOG"
+  echo '   Could not apply patch! Skipping. The error was: Cannot apply patch patches/in.patch' > "$T/patch-out.txt"
+  out="$(lib 'composer_update 2.4.8-p5; echo reached' STUB_NEW_LOCK="$T/lock-new.json" STUB_UPDATE_OUT="$T/patch-out.txt" STUB_CONFIG_CLEARS="$T/patch-out.txt" DROP_APPLIED_PATCHES=$drop)"; rc=$?
+  if [[ $drop == 0 ]]; then
+    expect "a patch already in the new code: named with that verdict, step stops, composer.json untouched" \
+      "$([[ $rc != 0 && $out == *"already in the new code"* && $out != *reached* ]] && ! grep -q '^composer config' "$LOG" && echo 1 || echo 0)" "$out"
+  else
+    expect "DROP_APPLIED_PATCHES=1: its entry is removed with composer config and the update runs a second time" \
+      "$([[ $rc == 0 && $out == *reached* && $(grep -c '^composer update' "$LOG") == 2 ]] && grep -q '^composer config --no-interaction --unset extra.patches.acme/pkg' "$LOG" && echo 1 || echo 0)" "$out
+$(cat "$LOG")"
+  fi
+done
+root_json 2.4.8-p5
+
 lock "$ROOT/composer.lock" 2.4.7-p10 1.4.0
 out="$(lib 'composer_update 2.4.8-p5; echo reached' STUB_NEW_LOCK="$T/lock-new.json" STUB_UPDATE_RC=2)"; rc=$?
 expect "F6 composer exit 2 after writing the lock stops the step" "$([[ $rc != 0 && $out != *reached* && $out == *"failed (exit 2)"* ]] && echo 1 || echo 0)" "$out"
@@ -212,6 +232,18 @@ expect "F20 step 10: Rector failure is logged, later reports still written, exit
 : > "$LOG"
 env TOOLS_DIR="$T/tools-empty" COMPOSER_BIN="$STUBS/composer" STUB_LOG="$LOG" bash "$KIT/bin/tools.sh" >/dev/null 2>&1
 expect "tools.sh uses COMPOSER_BIN" "$(yes_if grep -q 'require rector/rector' "$LOG")" "$(cat "$LOG")"
+
+# --- opt-in actions: DELETE_ORPHANS (steps 20/30) and UPGRADE_COMMAND (step 10)
+mkdir -p "$T/forks" "$ROOT/setup/src/Old"
+printf '<?php\n' > "$ROOT/setup/src/Old/Left.php"; printf '<?php\n' > "$ROOT/setup/src/Old/Mine.php"
+printf 'setup/src/Old/Left.php\n' > "$T/forks/orphans.txt"; printf 'setup/src/Old/Left.php\nsetup/src/Old/Mine.php\n' > "$T/forks/unshipped-php.txt"
+out="$(lib "delete_orphans '$T/forks'")"
+expect "DELETE_ORPHANS unset: nothing deleted" "$([[ -z $out && -f $ROOT/setup/src/Old/Left.php ]] && echo 1 || echo 0)" "$out"
+out="$(lib "delete_orphans '$T/forks'" DELETE_ORPHANS=1)"
+expect "DELETE_ORPHANS=1: the listed file is deleted, the lint list no longer names it, other files stay" \
+  "$([[ $out == *"1 leftover core file(s) deleted"* && ! -e $ROOT/setup/src/Old/Left.php && -f $ROOT/setup/src/Old/Mine.php && $(cat "$T/forks/unshipped-php.txt") == setup/src/Old/Mine.php ]] && echo 1 || echo 0)" "$out"
+expect "step 10 installs the command only when UPGRADE_COMMAND is set" \
+  "$(yes_if grep -q 'if \[\[ -n "${UPGRADE_COMMAND:-}" \]\]; then' "$KIT/steps/10-php-safe-fixes.sh")"
 
 echo
 if [[ $FAILS == 0 ]]; then echo "all step checks passed"; else echo "$FAILS check(s) failed"; exit 1; fi

@@ -6,12 +6,19 @@
 #   - Symfony: execute(): int / isEnabled(): bool on console commands (valid on 6.4, required on 7.4 = 2.4.9)
 #   - Monolog handlers are NOT touched here (LogRecord only exists in Monolog 3 = 2.4.8)
 #   - lint-driven: "optional parameter before required" left by Rector, bare `return;` in execute(): int
+#   - UPGRADE_COMMAND="<Vendor_Module> <command:name>" set: installs templates/SetupUpgradeNoImport.php (bin/upgrade-command.php)
 # Then lints with PHP 8.5 and 8.3 and writes what is left to reports/.
 # Exits non-zero (after writing every report) if Rector failed or the PHP 8.3 lint is not empty.
 source "$(dirname "$0")/_lib.sh"
 need_clean
 P=$(paths)
 "$KIT/bin/tools.sh" >/dev/null
+
+if [[ -n "${UPGRADE_COMMAND:-}" ]]; then
+  say "setup:upgrade without the config import: $UPGRADE_COMMAND"
+  # shellcheck disable=SC2086
+  php "$KIT/bin/upgrade-command.php" . $UPGRADE_COMMAND || step_fail "bin/upgrade-command.php failed: the command '$UPGRADE_COMMAND' is not installed"
+fi
 
 say "rector (safe stage)"
 run_rector safe 10-rector.log $P

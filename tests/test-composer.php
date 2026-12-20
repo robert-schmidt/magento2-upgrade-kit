@@ -132,5 +132,17 @@ if (!is_readable("$tmp/locked/app/code/Acme/Locked")) {   // root reads it anywa
 }
 chmod("$tmp/locked/app/code/Acme/Locked", 0755);
 
+// "*" on a project-only package is held at the locked major; a package from a path repository keeps "*"
+@mkdir("$tmp/star", 0777, true);
+file_put_contents("$tmp/star/composer.json", json_encode(['name' => 'acme/shop', 'require' => ['magento/product-community-edition' => '2.4.7-p10',
+    'acme/loose' => '*', 'acme/zero' => '*', 'acme/local' => '*', 'acme/unlocked' => '*', 'acme/dev' => '*']], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+file_put_contents("$tmp/star/composer.lock", json_encode(['packages' => [['name' => 'acme/loose', 'version' => 'v4.29.1'], ['name' => 'acme/zero', 'version' => '0.12.43'],
+    ['name' => 'acme/local', 'version' => '1.2.0', 'dist' => ['type' => 'path', 'url' => 'packages/local']], ['name' => 'acme/dev', 'version' => 'dev-master']], 'packages-dev' => []]));
+[$out, $rc] = sync($kit, "$tmp/star/composer.json", '2.4.8-p5', '~8.4.0');
+$req = json_decode(file_get_contents("$tmp/star/composer.json"), true)['require'];
+check($rc === 0 && $req['acme/loose'] === '^4.29' && $req['acme/zero'] === '^0.12' && str_contains($out, 'pin     [require] acme/loose: * -> ^4.29'),
+    '"*" on a project-only package is held at the locked major.minor', $out);
+check($req['acme/local'] === '*' && $req['acme/unlocked'] === '*' && $req['acme/dev'] === '*', '"*" stays for a path-repository package, one not in the lock and a dev version', $out);
+
 echo $fails ? "\n$fails check(s) failed\n" : "\nall composer-sync checks passed\n";
 exit($fails ? 1 : 0);

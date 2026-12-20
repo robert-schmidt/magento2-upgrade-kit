@@ -32,12 +32,13 @@ sed -n '/==== summary/,$p' "$REPORT_DIR/20-scan-m248.txt"
 
 say "core forks + customized core files vs new vendor"
 core_forks "$REPORT_DIR/20-forks"
+delete_orphans "$REPORT_DIR/20-forks"
 
 say "di.xml preferences/plugins on core classes vs new vendor"
 CUSTOM_PATHS="$P" php "$KIT/bin/preferences.php" . "$REPORT_DIR/20-preferences" || true
 
 say "classes your code uses that the new vendor no longer has"
-CUSTOM_PATHS="$P" php "$KIT/bin/missing-classes.php" . "$REPORT_DIR/20-missing-classes.txt" || true
+CUSTOM_PATHS="$P" DROP_DEAD_PLUGINS="${DROP_DEAD_PLUGINS:-0}" php "$KIT/bin/missing-classes.php" . "$REPORT_DIR/20-missing-classes.txt" || true
 
 say "lint on PHP 8.4 (custom code + project-only vendor packages)"
 # plus the PHP files in core directories (setup/src, ...) that no package ships: yours, or leftovers of older versions

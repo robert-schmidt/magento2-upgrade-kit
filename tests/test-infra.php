@@ -218,6 +218,41 @@ file_put_contents("$tmp/m/app/etc/config.php", "<?php\nreturn " . var_export($cf
 $ok(str_contains($out, 'add     Acme_NeedsOff => 0 (depends on disabled Acme_Off)') && str_contains($out, 'add     Acme_NeedsOn => 1 (new)'),
     'a new module whose composer.json requires a disabled module is added as 0');
 
+// bin/upgrade-command.php: the class under the module's namespace and name; the item goes INTO an existing command list
+$uc = fn(string $mod) => run(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg("$kit/bin/upgrade-command.php") . ' ' . escapeshellarg("$tmp/u") . " $mod acme:setup:upgrade");
+foreach (['Store', 'Bare'] as $mod) {
+    @mkdir("$tmp/u/app/code/Acme/$mod/etc", 0777, true);
+    file_put_contents("$tmp/u/app/code/Acme/$mod/registration.php", '<?php');
+}
+file_put_contents("$tmp/u/app/code/Acme/Store/etc/di.xml", <<<'XML'
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+    <type name="Magento\Framework\Console\CommandListInterface">
+        <arguments>
+            <argument name="commands" xsi:type="array">
+                <item name="other" xsi:type="object">Acme\Store\Console\Command\Other</item>
+            </argument>
+        </arguments>
+    </type>
+</config>
+XML);
+[$out, $rc] = $uc('Acme_Store');
+$cls = (string)@file_get_contents("$tmp/u/app/code/Acme/Store/Console/Command/SetupUpgradeNoImport.php");
+$di = (string)@file_get_contents("$tmp/u/app/code/Acme/Store/etc/di.xml");
+exec(escapeshellarg(PHP_BINARY) . ' -l ' . escapeshellarg("$tmp/u/app/code/Acme/Store/Console/Command/SetupUpgradeNoImport.php") . ' 2>&1', $lint, $lrc);
+$ok($rc === 0 && $lrc === 0 && str_contains($cls, 'namespace Acme\Store\Console\Command;') && str_contains($cls, "NAME = 'acme:setup:upgrade'") && !str_contains($cls, 'vendor:setup'),
+    'upgrade-command.php writes the class with the module namespace and the command name');
+$ok(substr_count($di, '<type name="Magento\Framework\Console\CommandListInterface">') === 1 && substr_count($di, '<item ') === 2
+    && str_contains($di, "                <item name=\"setupUpgradeNoImport\" xsi:type=\"object\">Acme\\Store\\Console\\Command\\SetupUpgradeNoImport</item>\n                <item name=\"other\""),
+    'upgrade-command.php adds one item to the existing command list of that di.xml, same indentation');
+[$out, $rc] = $uc('Acme_Store');
+$ok($rc === 0 && substr_count($out, 'unchanged') === 2 && $di === file_get_contents("$tmp/u/app/code/Acme/Store/etc/di.xml"), 'upgrade-command.php twice: nothing changes');
+[$out, $rc] = $uc('Acme_Bare');
+$di = (string)@file_get_contents("$tmp/u/app/code/Acme/Bare/etc/di.xml");
+$ok($rc === 0 && @simplexml_load_string($di) !== false && str_contains($di, 'Acme\Bare\Console\Command\SetupUpgradeNoImport</item>'), 'upgrade-command.php creates di.xml for a module without one');
+[$out, $rc] = $uc('Acme_Nope');
+$ok($rc === 1 && !is_dir("$tmp/u/app/code/Acme/Nope"), 'upgrade-command.php: unknown module = exit 1, nothing written');
+
 exec('rm -rf ' . escapeshellarg($tmp));
 echo $fail ? "\n$fail FAILED\n" : "\nall infra checks passed\n";
 exit($fail ? 1 : 0);

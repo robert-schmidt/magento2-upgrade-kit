@@ -13,7 +13,9 @@
  * ponytail: no name resolution. A name written relative to an import alias (`use A\B as C; new C\D`) or an import inside
  * a braced `namespace X { }` is not seen; setup:di:compile still stops there. Add a resolver if that turns out to matter.
  * Looked up, never loaded: composer's autoload maps (classmap, psr-4, psr-0) plus Magento's generated types
- * (Factory, Proxy, Interceptor, ExtensionInterface, ...). Nothing is modified. Exit code 0.
+ * (Factory, Proxy, Interceptor, ExtensionInterface, ...). Nothing is modified unless DROP_DEAD_PLUGINS=1 (env): then a
+ * class of yours that uses a GONE class and is referred to only as a <plugin type="..."> is deleted together with its
+ * <plugin> elements ("DROPPED" lines). Exit code 0.
  *
  * Lines: "GONE  <class>  <- <file>:<line> (+N more places)"
  */
@@ -149,14 +151,54 @@ foreach (preg_split('/\s+/', trim(getenv('CUSTOM_PATHS') ?: 'app/code')) as $dir
     }
 }
 ksort($uses);
+$dropped = [];
+// DROP_DEAD_PLUGINS=1: a class of yours that uses a GONE class and is referred to only as <plugin type="..."> can never
+// be built again: its file and its <plugin> elements are removed (the <type> around it too when nothing else is in it).
+// ponytail: "referred to" = what references() sees. A sibling class that names it without its namespace is not seen;
+// setup:di:compile then says so and git has the file.
+if ($was && getenv('DROP_DEAD_PLUGINS') === '1') {
+    $dead = [];
+    foreach ($uses as $class => $at) {
+        if ($now($class) || !$was($class)) continue;
+        foreach ($at as $ref) {
+            $f = substr($ref, 0, (int)strrpos($ref, ':'));
+            if (str_ends_with($f, '.php')) $dead[$f][] = $class;
+        }
+    }
+    foreach ($dead as $f => $gone) {
+        $src = (string)@file_get_contents("$root/$f");
+        if (!preg_match('/^\s*namespace\s+([\w\\\\]+)\s*;/m', $src, $n) || !preg_match('/^\s*(?:final\s+|abstract\s+)*class\s+(\w+)/m', $src, $c)) continue;
+        $fqcn = "$n[1]\\$c[1]";
+        $edits = [];
+        foreach ($uses[$fqcn] ?? [] as $ref) {
+            $x = substr($ref, 0, (int)strrpos($ref, ':'));
+            if (!str_ends_with($x, '.xml')) continue 2; // PHP code names it: not only a plugin
+            $q = preg_quote($fqcn, '~');
+            $plugin = '<plugin\b[^>]*\btype="\\\\?' . $q . '"[^>]*(?:/>|>\s*</plugin>)';
+            $xml = $edits[$x] ?? (string)file_get_contents("$root/$x");
+            $new = preg_replace(['~[ \t]*<type\s+name="[^"]*"\s*>\s*' . $plugin . '\s*</type>[ \t]*\R?~', '~[ \t]*' . $plugin . '[ \t]*\R?~'], '', $xml);
+            if ($new === null || preg_match('~(?<![\w\\\\])\\\\?' . $q . '(?![\w\\\\])~', $new)) continue 2; // also a preference, an argument, ...
+            $edits[$x] = $new;
+        }
+        if (!$edits) continue;
+        foreach ($edits as $x => $new) file_put_contents("$root/$x", $new);
+        unlink("$root/$f");
+        unset($uses[$fqcn]);
+        foreach ($uses as $class => $at) { // the deleted file no longer refers to anything
+            if (!($uses[$class] = array_values(array_filter($at, fn($r) => !str_starts_with($r, "$f:"))))) unset($uses[$class]);
+        }
+        $dropped[] = "DROPPED  $fqcn  (a plugin that uses " . implode(', ', array_unique($gone)) . "): $f deleted, <plugin> removed from " . implode(', ', array_keys($edits));
+    }
+}
 $lines = [];
 foreach ($uses as $class => $at) {
     if (!$now($class) && (!$was || $was($class))) {
         $lines[] = ($was ? 'GONE  ' : 'NOTFOUND  ') . "$class  <- $at[0]" . (count($at) > 1 ? ' (+' . (count($at) - 1) . ' more places)' : '');
     }
 }
+$lines = array_merge($lines, $dropped);
 $text = implode("\n", $lines) . ($lines ? "\n" : '');
 isset($argv[2]) ? file_put_contents($argv[2], $text) : print($text);
-fwrite(STDERR, sprintf("missing classes: %d of %d referenced class names %s%s\n", count($lines), count($uses),
+fwrite(STDERR, sprintf("missing classes: %d of %d referenced class names %s%s\n", count($lines) - count($dropped), count($uses),
     $was ? 'resolved with vendor_orig and do not resolve with vendor' : 'do not resolve (no vendor_orig: also names that never did)',
     isset($argv[2]) ? " -> $argv[2]" : ''));
