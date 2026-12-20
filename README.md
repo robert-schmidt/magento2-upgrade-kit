@@ -226,7 +226,10 @@ composer is ≥ 2.9.3. The database server stays as it is: the move to 8.4 is it
 9. `bin/preferences.php` lists every core class your `di.xml` files override (`<preference>`) or intercept
    (`<plugin>`) whose upstream file changed, and flags changed constructors, changed signatures of methods you
    override, and plugin targets that no longer exist (`20-preferences/`).
-10. Lint on 8.4 of your code **and** of the packages you added on top of Magento, plus `lint-fix.php`.
+10. `bin/missing-classes.php` lists every class your code refers to that the update took away
+    (`20-missing-classes.txt`): a core class Magento removed, or a class of a library that moved a major version.
+    `setup:di:compile` stops at the first of them and names one per run; this is the whole list before you start.
+11. Lint on 8.4 of your code **and** of the packages you added on top of Magento, plus `lint-fix.php`.
 
 First empty the cache without Magento: `php bin/cache-drop.php <root> && rm -rf generated/code generated/metadata`. The
 config cache still holds the old version's DI configuration, and in developer mode `bin/magento` then stops with
@@ -311,6 +314,7 @@ All of these work on their own, not just from the steps.
 | `bin/infra.php <repo> <8.4\|8.5> <2.4.8\|2.4.9> [--dry-run]` | Rewrites PHP version references in build, CI and start files, plus `env.php` (see below) |
 | `bin/core-forks.php --snapshot <root> <dir>` (before `composer update`), `bin/core-forks.php <root> <out> [--pre=<dir>]` (after) | 3-way merge of core-file customizations onto the new vendor (see below) |
 | `CUSTOM_PATHS=... bin/preferences.php <root> <out>` | Preferences and plugins on core classes vs the new vendor (see below). Needs `vendor_orig/`. |
+| `CUSTOM_PATHS=... bin/missing-classes.php <root> [out-file]` | Classes your PHP, templates and `etc/*.xml` refer to that resolved with `vendor_orig/` and do not with the new `vendor/`: what `setup:di:compile` reports one at a time, as one list (`GONE <class> <- <file>:<line>`). Any library, not only Magento: a package that moved a major version shows up here too. Generated types (`Factory`, `Proxy`, `Interceptor`, `ExtensionInterface`, ...) count as present when their base class is. Read-only. |
 | `bin/db-snapshot.php snap\|diff\|selftest` | Read-only fingerprint of the database and a diff of two (§7) |
 | `bin/guarded-upgrade.php <root> -- <command>` | Guard around `setup:upgrade` in a container start script (§7) |
 | `bin/cache-drop.php <root>` | Empties the cache without starting Magento: removes `var/cache` and `var/page_cache`, sends `FLUSHDB` to the database of every Redis/Valkey cache frontend in `env.php` (what `cache:flush` does; sessions are not touched). No PHP extension needed. A two-level cache (`remote_backend_options`) is not followed. |
@@ -878,6 +882,7 @@ database tests use snapshots recorded on MySQL 8.0 and 8.4. Each file also runs 
 | `test-composer.php` | `composer-sync.php` |
 | `test-infra.php` | `infra.php` and `config-php.php` |
 | `test-forks.php` | `core-forks.php`, `preferences.php`, `vendor-patch.sh`, with git, with diffutils only, and with neither |
+| `test-missing.php` | `missing-classes.php`: imports, group imports, fully qualified names, `di.xml`, generated types |
 | `test-db.php` | `db-snapshot.php`, the structure of `preflight-mysql84.sql`, `lint-fix.php`, `lint.sh` |
 | `test-guard.sh` | the dry-run classifier of `guarded-upgrade.php` |
 | `test-steps.sh` | `steps/*.sh`, `steps/_lib.sh`, `kit.env`, `bin/tools.sh` |

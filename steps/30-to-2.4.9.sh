@@ -35,6 +35,9 @@ core_forks "$REPORT_DIR/30-forks"
 say "di.xml preferences/plugins on core classes vs new vendor"
 CUSTOM_PATHS="$P" php "$KIT/bin/preferences.php" . "$REPORT_DIR/30-preferences" || true
 
+say "classes your code uses that the new vendor no longer has"
+CUSTOM_PATHS="$P" php "$KIT/bin/missing-classes.php" . "$REPORT_DIR/30-missing-classes.txt" || true
+
 say "lint on PHP 8.5 (custom code + project-only vendor packages)"
 # plus the PHP files in core directories (setup/src, ...) that no package ships: yours, or leftovers of older versions
 CUSTOM_PATHS="$P $(project_vendor_dirs) $(tr '\n' ' ' < "$REPORT_DIR/30-forks/unshipped-php.txt" 2>/dev/null || true)" "$KIT/bin/lint.sh" 8.5 "$REPORT_DIR/30-lint-8.5.txt"
@@ -47,6 +50,7 @@ cat <<EOF
 NEXT (manual):
  1. Review git diff + $REPORT_DIR/30-*.txt. Laminas/Zend_Cache/oauth hits are fatal once vendor no longer ships them:
       grep the new vendor:  ls vendor/laminas ; ls vendor/magento/zend-cache 2>/dev/null
+    30-missing-classes.txt lists every class your code uses that the new vendor no longer has (the compile stops at each).
  2. PHP 8.5 container: php $KIT/bin/cache-drop.php . && rm -rf generated/code generated/metadata   (the cache holds the old
     version's DI configuration), then bin/magento setup:di:compile && bin/magento setup:upgrade --keep-generated
  3. Before deploy: every WARN about a 2.4.9 cache backend in $REPORT_DIR/30-infra.txt needs a decision (a class-name

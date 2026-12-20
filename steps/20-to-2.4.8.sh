@@ -36,6 +36,9 @@ core_forks "$REPORT_DIR/20-forks"
 say "di.xml preferences/plugins on core classes vs new vendor"
 CUSTOM_PATHS="$P" php "$KIT/bin/preferences.php" . "$REPORT_DIR/20-preferences" || true
 
+say "classes your code uses that the new vendor no longer has"
+CUSTOM_PATHS="$P" php "$KIT/bin/missing-classes.php" . "$REPORT_DIR/20-missing-classes.txt" || true
+
 say "lint on PHP 8.4 (custom code + project-only vendor packages)"
 # plus the PHP files in core directories (setup/src, ...) that no package ships: yours, or leftovers of older versions
 CUSTOM_PATHS="$P $(project_vendor_dirs) $(tr '\n' ' ' < "$REPORT_DIR/20-forks/unshipped-php.txt" 2>/dev/null || true)" "$KIT/bin/lint.sh" 8.4 "$REPORT_DIR/20-lint-8.4.txt"
@@ -47,6 +50,7 @@ cat <<EOF
 
 NEXT (manual, in this order):
  1. Review: git diff ; $REPORT_DIR/20-*.txt  (fatal = breaks for sure, review = check by hand)
+    - 20-missing-classes.txt: classes your code uses that the new vendor no longer has (the compile stops at each)
     - 20-forks/SUMMARY.txt: copy reviewed *.merged over the fork files; an ORPHAN row = leftover core files of an older
       version in your repository (20-forks/orphans.txt): delete them, one deprecated signature there stops the compile
     - Monolog: m248.monolog.record-write items need \$record = \$record->with(...), not \$record['x'] = ...
