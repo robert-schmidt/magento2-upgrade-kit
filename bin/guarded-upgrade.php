@@ -322,9 +322,11 @@ $flagFile = "$root/var/.maintenance.flag";
 $hadFlag = is_file($flagFile);
 $touched = false; // true once the upgrade command has started, in this attempt or in the one this attempt continues
 $dryNote = '';
-$block = function (string $why) use ($out, $mode, $flagFile, &$touched, &$dryNote): void {
+$dryTables = 0; // table definitions the dry run itself changed (never yours: that case is a failure of its own)
+$block = function (string $why) use ($out, $mode, $flagFile, &$touched, &$dryNote, &$dryTables): void {
     $when = $touched ? 'AFTER the upgrade command started (the database may be changed)'
-                     : "BEFORE any change (no table definition and no row was changed: the previous image can start on this database$dryNote)";
+                     : 'BEFORE any change (' . ($dryTables ? 'none of your table definitions' : 'no table definition')
+                       . " and no row was changed: the previous image can start on this database$dryNote)";
     if ($mode !== 'enforce') {
         $out("WARN (not enforced), $when: $why");
         return;
@@ -533,13 +535,45 @@ if ($dry !== '') {
             return null;
         }
     };
+    // table definitions as information_schema has them (columns, collations): no table is read, so this is cheap.
+    // Magento 2.4.8+ converts setup_module, session, cache, cache_tag and flag to utf8mb4 before it looks at --dry-run.
+    $defs = function () use ($pdo): ?array {
+        try {
+            $d = [];
+            foreach ($pdo->query("SELECT TABLE_NAME, CONCAT_WS('|', COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, IFNULL(COLUMN_DEFAULT, '~'), IFNULL(COLLATION_NAME, ''), EXTRA) "
+                . 'FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME, ORDINAL_POSITION')->fetchAll(PDO::FETCH_NUM) as [$t, $c]) {
+                $d[$t] = ($d[$t] ?? '') . "$c\n";
+            }
+            foreach ($pdo->query("SELECT TABLE_NAME, IFNULL(TABLE_COLLATION, '') FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()")->fetchAll(PDO::FETCH_NUM) as [$t, $c]) {
+                $d[$t] = md5(($d[$t] ?? '') . $c);
+            }
+            return $d;
+        } catch (PDOException $e) {
+            return null;
+        }
+    };
     $out("dry run: $line $dry");
-    [$t0, $trgWas] = [time(), $triggers()];
+    [$t0, $trgWas, $defWas] = [time(), $triggers(), $defs()];
     $rc = $run("$line " . escapeshellarg($dry), $root);
-    $trgNow = $triggers();
+    [$trgNow, $defNow] = [$triggers(), $defs()];
+    $dryMine = [];
+    if ($defWas !== null && $defNow !== null) {
+        $chg = array_keys(array_diff_assoc($defNow, $defWas) + array_diff_assoc($defWas, $defNow));
+        sort($chg);
+        $dryMine = array_values(array_filter($chg, fn($t) => isset($before['tables'][$t])
+            && (in_array($before['tables'][$t]['class'], PROTECTED_CLASSES, true) || !empty($before['tables'][$t]['custom_columns']))));
+        if ($dryTables = count($chg) - count($dryMine)) {
+            $names = array_values(array_diff($chg, $dryMine));
+            $names = implode(', ', array_slice($names, 0, 8)) . (count($names) > 8 ? ', ...' : '');
+            $dryNote = "; the dry run did change $dryTables table definitions that are not yours: $names";
+            $out("note: the dry run changed $dryTables table definitions that are not yours ($names): Magento's installer and upgrade command change some core tables before they look at --dry-run");
+        }
+    } else {
+        $out('note: table definitions could not be read around the dry run: what the dry run itself changed is not known');
+    }
     if ($trgWas !== null && $trgNow !== null && ($n = count(array_diff($trgWas, $trgNow)) + count(array_diff($trgNow, $trgWas)))) {
         // Magento's upgrade command cleans up and re-creates the indexer (mview) triggers before it looks at --dry-run
-        $dryNote = "; the dry run did re-create indexer triggers from this image's code, $n trigger definitions differ from before";
+        $dryNote .= "; the dry run did re-create indexer triggers from this image's code, $n trigger definitions differ from before";
         $out("note: the dry run changed triggers ($n definitions differ from before it): Magento re-creates the indexer (mview) triggers in a dry run too");
     }
     clearstatcache();
@@ -557,11 +591,16 @@ if ($dry !== '') {
     }
     $bad = array_merge($c['destructive'], getenv('GUARD_CHARSET') === 'allow' ? [] : $c['charset']);
     $code = substr(sha1(implode("\n", $bad)), 0, 10);
-    if ($rc !== 0) {
-        $fail("the dry run failed with exit $rc: nothing has been changed");
+    if ($dryMine) { // never seen; if it happens the database is no longer what the previous image left
+        $touched = true;
+        $fail('the dry run itself changed the definition of ' . count($dryMine) . ' of your tables (' . implode(', ', array_slice($dryMine, 0, 20))
+            . "): compare with the fingerprint $beforeFile");
+    } elseif ($rc !== 0) {
+        $fail("the dry run failed with exit $rc: " . ($dryTables ? 'none of your tables has been changed' : 'nothing has been changed'));
     } elseif ($bad && getenv('GUARD_ACCEPT') !== $code) {
         $fail('the upgrade would change ' . count($bad) . ' of your table definitions (' . count($c['destructive']) . ' DESTRUCTIVE, ' . (count($bad) - count($c['destructive']))
-            . " CHARSET statements above, full SQL in $state/dry-run-$stamp.sql): nothing has been changed. To accept exactly these statements: GUARD_ACCEPT=$code and a new UPGRADE_RETRY");
+            . " CHARSET statements above, full SQL in $state/dry-run-$stamp.sql): " . ($dryTables ? 'none of your tables has been changed' : 'nothing has been changed')
+            . ". To accept exactly these statements: GUARD_ACCEPT=$code and a new UPGRADE_RETRY");
     } elseif ($bad) {
         $accepted = $bad;
         $out('GUARD_ACCEPT matches: ' . count($bad) . ' statements accepted by the operator. What they do to the objects they name becomes a WARN; rows and content stay enforced');

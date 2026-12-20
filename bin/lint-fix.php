@@ -11,6 +11,10 @@
  *    Symfony `: int` fix) -> `return 1;` (before, Symfony threw TypeError on the null anyway). Printed for review.
  *    Only when the function whose body encloses the return (by brace nesting: a closure or nested function is its own
  *    scope) is `execute(...): int`; anything else is left for you ("manual:").
+ *  - "Implicitly marking parameter $x as nullable is deprecated" (8.4+; under Magento a deprecation is an exception, so
+ *    one such signature stops setup:di:compile) -> `Type $x = null` becomes `?Type $x = null`, `A|B $x = null` becomes
+ *    `A|B|null $x = null`: the same type PHP already used. Not in vendor/ (composer writes those files: use
+ *    vendor-patch.sh or a newer release), and an intersection type is left for you.
  */
 [$_, $lintFile, $root] = $argv + [null, null, null];
 if (!$lintFile || !$root) { fwrite(STDERR, "usage: php lint-fix.php <lint.txt> <root>\n"); exit(2); }
@@ -74,6 +78,24 @@ foreach (file($lintFile) as $l) {
         echo "review: $file:$line bare return -> return 1;\n";
         continue;
     }
+    if (preg_match('/Implicitly marking parameter \$(\w+) as nullable is deprecated.* in (.+) on line (\d+)/', $l, $m)) {
+        [, $param, $file, $line] = $m;
+        if (isset($seen["$file:$line:?$param"])) continue;
+        $seen["$file:$line:?$param"] = 1;
+        if (preg_match('#(^|/)vendor/#', $file)) { $vendor = ($vendor ?? 0) + 1; continue; }
+        if (!str_starts_with($file, '/')) $file = rtrim($root, '/') . '/' . $file;
+        if (!is_file($file)) { fwrite(STDERR, "missing: $file\n"); continue; }
+        $lines = file($file);
+        for ($i = (int)$line - 1, $n = 0; isset($lines[$i]); $i++) {  // the signature may span lines: up to its `{` or `;`
+            $new = preg_replace_callback('/(?<![?|&\\\\\w])((?:\\\\?\w+)(?:\\\\\w+)*(?:\s*[|&]\s*(?:\\\\?\w+)(?:\\\\\w+)*)*)(\s+&?\s*\$' . $param . '\s*=\s*null\b)/i',
+                fn($x) => str_contains($x[1], '&') ? $x[0] : (str_contains($x[1], '|') ? "$x[1]|null" : "?$x[1]") . $x[2], $lines[$i], 1, $n);
+            if (($n && $new !== $lines[$i]) || preg_match('/[{;]/', $lines[$i])) break;
+            $n = 0;
+        }
+        if ($n && isset($lines[$i]) && $new !== $lines[$i]) { $lines[$i] = $new; file_put_contents($file, implode('', $lines)); $fixed++; }
+        else fwrite(STDERR, "manual: $file:$line \$$param (implicit nullable: type not found on the signature, or an intersection type)\n");
+        continue;
+    }
     if (!preg_match('/Optional parameter \$(\w+) declared before required parameter .* in (.+) on line (\d+)/', $l, $m)) continue;
     [, $param, $file, $line] = $m;
     if (isset($seen["$file:$line:$param"])) continue;
@@ -88,4 +110,5 @@ foreach (file($lintFile) as $l) {
     if ($n) { $lines[$i] = $new; file_put_contents($file, implode('', $lines)); $fixed++; }
     else fwrite(STDERR, "manual: $file:$line \$$param (default is not null)\n");
 }
+if (!empty($vendor)) echo "implicit-nullable deprecations in vendor/ left alone: $vendor (a newer release, or bin/vendor-patch.sh for an abandoned package)\n";
 echo "lint-driven fixes applied: $fixed\n";

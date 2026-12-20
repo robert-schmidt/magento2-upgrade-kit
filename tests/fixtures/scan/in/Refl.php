@@ -73,6 +73,34 @@ class Refl
         return $q;
     }
 
+    public function viaList($mixin)
+    {
+        $methods = (new \ReflectionClass($mixin))->getMethods(
+            \ReflectionMethod::IS_PUBLIC | \ReflectionMethod::IS_PROTECTED
+        );
+
+        foreach ($methods as $method) {
+            $method->setAccessible(true);
+            $method->invoke($mixin);
+        }
+    }
+
+    public function viaListWrittenTwice($mixin, $other)
+    {
+        $methods = (new \ReflectionClass($mixin))->getMethods();
+        $methods[] = $other;
+        foreach ($methods as $method) {
+            $method->setAccessible(true);
+        }
+    }
+
+    public function viaListParam(array $methods)
+    {
+        foreach ($methods as $method) {
+            $method->setAccessible(true);
+        }
+    }
+
     private function refl(): \ReflectionClass
     {
         return new \ReflectionClass($this);

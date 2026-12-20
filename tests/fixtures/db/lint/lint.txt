@@ -6,3 +6,8 @@ Fatal error: A method with return type must return a value in Closure.php on lin
 Fatal error: A method with return type must return a value in Missing.php on line 3
 Deprecated: Params2::two(): Optional parameter $c declared before required parameter $d is implicitly treated as a required parameter in Params2.php on line 7
 Fatal error: A function with return type must return a value in IsEnabled.php on line 14
+Deprecated: Nullable::one(): Implicitly marking parameter $options as nullable is deprecated, the explicit nullable type must be used instead in Nullable.php on line 4
+Deprecated: Nullable::one(): Implicitly marking parameter $b as nullable is deprecated, the explicit nullable type must be used instead in Nullable.php on line 4
+Deprecated: Nullable::two(): Implicitly marking parameter $u as nullable is deprecated, the explicit nullable type must be used instead in Nullable.php on line 8
+Deprecated: Nullable::two(): Implicitly marking parameter $i as nullable is deprecated, the explicit nullable type must be used instead in Nullable.php on line 8
+Deprecated: Lib::x(): Implicitly marking parameter $z as nullable is deprecated, the explicit nullable type must be used instead in vendor/acme/lib/Lib.php on line 3

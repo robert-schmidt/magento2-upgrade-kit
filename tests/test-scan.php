@@ -85,7 +85,8 @@ $expected = [
     'Nul.php' => ['php85.null-offset' => [20, 39, 40, 41, 42, 43, 44, 45, 52, 61, 67, 79, 80, 87, 118]],
     // receiver not provably Reflection* right there: $this->p (15), unknown (29-31), reassigned after the proof (42, 61),
     // wrapped (44), ternary (46), set in one branch (52), ?-> (54), nullable typed parameter (67)
-    'Refl.php' => ['php85.setAccessible' => [15, 29, 30, 31, 42, 44, 46, 52, 54, 61, 67], 'php85.setAccessible-expr' => [32]],
+    // foreach over a list that is written twice (87) or is a parameter (94)
+    'Refl.php' => ['php85.setAccessible' => [15, 29, 30, 31, 42, 44, 46, 52, 54, 61, 67, 87, 94], 'php85.setAccessible-expr' => [32]],
     'Shadow.php' => ['php82.utf8_encode' => [11]],                                       // mb_convert_encoding imported from Acme\..
     'Utf.php' => ['php82.utf8_encode' => [24, 25, 26, 27, 29, 34]],                      // spread, named, method, namespaced, f(...)
 ];

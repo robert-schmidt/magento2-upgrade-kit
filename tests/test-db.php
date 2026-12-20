@@ -95,11 +95,11 @@ for ($i = 0, $n = strlen($sql); $i < $n; $i++) {  // split on ';' outside commen
     $cur .= $ch;
 }
 ok(trim($cur) === '', 'preflight: last statement is terminated');
-ok(count($stmts) === 29, 'preflight: 29 statements (' . count($stmts) . ')');
+ok(count($stmts) === 30, 'preflight: 30 statements (' . count($stmts) . ')');
 preg_match_all('/^-- (\d+)\. .+(?:\n--  .*)*/m', $sql, $m);
 $nums = array_map('intval', $m[1]);
-ok($nums === range(1, 15), 'preflight: headers numbered 1..15 (' . implode(',', $nums) . ')');
-ok(count(array_filter($m[0], fn($h) => (bool)preg_match('/\n--\s+why: /', $h))) === 15, "preflight: every header has a 'why:' line");
+ok($nums === range(1, 16), 'preflight: headers numbered 1..16 (' . implode(',', $nums) . ')');
+ok(count(array_filter($m[0], fn($h) => (bool)preg_match('/\n--\s+why: /', $h))) === 16, "preflight: every header has a 'why:' line");
 $firstCols = [];
 foreach ($stmts as $s) {
     if (preg_match('/^SELECT\b/i', $s)) {
@@ -110,7 +110,7 @@ foreach ($stmts as $s) {
         array_push($firstCols, ...array_map('intval', $c[1]));
     }
 }
-ok(array_values(array_unique($firstCols)) === range(1, 15), 'preflight: every check prints rows tagged with its number');
+ok(array_values(array_unique($firstCols)) === range(1, 16), 'preflight: every check prints rows tagged with its number');
 ok(!preg_match('/\b(INSERT|UPDATE|DELETE|REPLACE|ALTER|CREATE|DROP|TRUNCATE|GRANT|RENAME)\b\s+(INTO|TABLE|FROM|USER|IGNORE|\w+\s)/i',
     implode("\n", $stmts)), 'preflight: read-only (no DML/DDL)');
 
@@ -121,7 +121,9 @@ foreach (glob("$fx/lint/*.php") as $f) {
     copy($f, "$tmp/src/" . basename($f));
 }
 [$rc, $out] = run("$php " . escapeshellarg("$kit/bin/lint-fix.php") . " $fx/lint/lint.txt $tmp/src", true);
-ok($rc === 0 && str_contains($out, 'lint-driven fixes applied: 5'), 'lint-fix: 5 fixes');
+ok($rc === 0 && str_contains($out, 'lint-driven fixes applied: 8'), 'lint-fix: 8 fixes');
+ok(file_get_contents("$tmp/src/Nullable.php") === file_get_contents("$fx/lint/Nullable.expected.php") && str_contains($out, "manual: $tmp/src/Nullable.php:8 \$i")
+    && str_contains($out, 'in vendor/ left alone: 1'), 'lint-fix: implicit nullable -> ?Type / A|B|null; intersection stays manual; vendor/ left alone');
 ok(file_get_contents("$tmp/src/Params.php") === file_get_contents("$fx/lint/Params.expected.php"), 'lint-fix: optional-before-required (one line, multi-line on 8.5)');
 ok(file_get_contents("$tmp/src/Params2.php") === file_get_contents("$fx/lint/Params2.expected.php"), 'lint-fix: multi-line signature reported on its first line (8.3/8.4)');
 ok(file_get_contents("$tmp/src/Cmd.php") === file_get_contents("$fx/lint/Cmd.expected.php"), 'lint-fix: bare return in execute(): int -> return 1');

@@ -252,7 +252,8 @@ composer is ≥ 2.9.3. The database server stays as it is: the move to 8.4 is it
     With `DROP_DEAD_PLUGINS=1` a plugin class of yours that uses one of them, and is nothing but a plugin, is removed
     with its `<plugin>` declaration (`DROPPED` lines): typically a third-party module's plugin on a core module that
     no longer exists.
-11. Lint on 8.4 of your code **and** of the packages you added on top of Magento, plus `lint-fix.php`.
+11. Lint on 8.4 of your code **and** of the packages you added on top of Magento, plus `lint-fix.php` (it also
+    repairs implicit-nullable signatures in leftover files under `setup/` that no package ships).
 
 First empty the cache without Magento: `php bin/cache-drop.php <root> && rm -rf generated/code generated/metadata`. The
 config cache still holds the old version's DI configuration, and in developer mode `bin/magento` then stops with
@@ -331,7 +332,7 @@ All of these work on their own, not just from the steps.
 |---|---|
 | `bin/scan.php [--fix] [--only=ids] [--json=f] rules.php[,more.php] <paths>` | PCRE rule engine. Report-only rules match the file with its comments blanked. Rules with a `fix` see only PHP code: comments, strings (with their interpolations), heredoc/nowdoc and inline HTML/JS are masked, for `--fix` and for the report alike, so an `[autofix]` row left after `--fix` is a match the fix refused. A fix is applied again until the file stops changing (at most 5 passes). A rule can apply only to files that match a `when` guard. `Test/`, `tests/`, `.git` and `node_modules` are skipped below the given path. Exit 1 while findings remain. |
 | `bin/lint.sh <8.3\|8.4\|8.5> [out]` | `php -l` using that exact PHP version: parallel, one process per file, output reduced to deprecations and fatals. Symlinks under `CUSTOM_PATHS` are followed; the docker fallback mounts the project read-only at the same path, plus link targets outside it. Exit 1 when none of `CUSTOM_PATHS` exists, 3 when there is no PHP of that version and no docker. |
-| `bin/lint-fix.php <lint.txt> <root>` | Fixes what lint points at exactly: optional-before-required params (8.3/8.4 report the line where the signature starts, 8.5 the parameter's line; both are handled), and bare returns in `execute(): int` |
+| `bin/lint-fix.php <lint.txt> <root>` | Fixes what lint points at exactly: optional-before-required params (8.3/8.4 report the line where the signature starts, 8.5 the parameter's line; both are handled), and bare returns in `execute(): int`. Implicit nullable parameters (`Type $x = null` → `?Type $x = null`, a deprecation on 8.4 that stops `setup:di:compile`), outside `vendor/` only |
 | `bin/composer-sync.php <composer.json> <tag> <php> [--dry-run]` | Updates the root `composer.json` (see below) |
 | `bin/config-php.php <root> [--dry-run]` | Completes and prunes the module list in `app/etc/config.php` (see below) |
 | `bin/infra.php <repo> <8.4\|8.5> <2.4.8\|2.4.9> [--dry-run]` | Rewrites PHP version references in build, CI and start files, plus `env.php` (see below) |
@@ -635,7 +636,9 @@ SELECT flag_data FROM flag WHERE flag_code = 'upgrade_guard';
 **BLOCKED** (`enforce` only): the maintenance flag is set and stays, and the script never returns. It repeats its
 message every five minutes, so nothing after it in the start script runs: no crons, no consumers. The message says
 either `BEFORE any change` (no table definition and no row was changed: the previous image can start on this database)
-or `AFTER the upgrade command started` (the database may be changed).
+or `AFTER the upgrade command started` (the database may be changed). The guard reads every table definition before
+and after its dry run: when the dry run itself changed tables that are not yours (2.4.8 converts five core tables
+there), the message says `none of your table definitions` and names them; a change to one of yours is a failure.
 Ways out:
 - BEFORE: fix the cause, change `UPGRADE_RETRY`, restart. Or deploy the previous image, no restore needed: on it
   `setup:db:status` says "up to date" and the guard is done;
@@ -687,6 +690,30 @@ Measured on a real 2.4.7 database:
 - **utf8mb4.** 2.4.8 converts every declared table and its varchar/text columns from utf8mb3 to utf8mb4, custom tables
   included. Each `MODIFY COLUMN` is a table rebuild. The gate reports it as WARN `charset/collation only` with an
   identical content hash; for the guard, deploy R2 with `GUARD_CHARSET=allow`.
+- **No setting, and what it leaves alone.** The target (`utf8mb4` / `utf8mb4_general_ci` on MySQL ≥ 8.0.29) is
+  hard-coded and `db_schema.xml` cannot declare a column charset. Each table gets one `ALTER TABLE` with a `MODIFY
+  COLUMN` per varchar/text column (same type, length, NULL and default) plus the table default; never `CONVERT TO`.
+  utf8mb3 values are the same bytes in utf8mb4, and `utf8mb3_general_ci` and `utf8mb4_general_ci` give every BMP
+  character the same weight, so `=`, `ORDER BY` and unique keys behave as before for columns that were
+  `utf8mb3_general_ci`. Preflight check 15 lists the columns in another collation, 10 and 16 the indexes and rows that
+  get too long at 4 bytes per character.
+- **What it costs.** Nearly every table with a string column is touched, and one with an indexed string column is
+  copied while writes to it wait; a standby or replica replays the same rebuilds one after the other. Nothing runs in
+  a transaction: after a failure the tables before it stay converted and the next run continues. Time it on a copy of
+  production with the real command, not from the dry-run SQL (next point).
+- **Outside the dry run.** The installer converts `setup_module`, `session`, `cache`, `cache_tag` and `flag` before it
+  looks at `--dry-run`, and the upgrade command re-creates the indexer triggers: a 2.4.8 dry run is not read-only, so
+  don't run one against production to look. The guard compares all table definitions around its dry run and names the
+  ones that changed. `*_cl` tables, flat and grid index tables and any column a script passes to `modifyColumn()` are
+  converted by recurring scripts and indexers, and are in no dry-run log.
+- **What stays utf8mb3.** Tables and columns that no enabled module declares (old install scripts, tables made by
+  hand), which is valid on 8.0 and 8.4. A join on a string column between such a table and a converted one uses the
+  index of the utf8mb4 side only. A string column in the server default `utf8mb4_0900_ai_ci` (a table created with
+  plain SQL) compared with a converted column fails with error 1267; against utf8mb3 that worked.
+- **Indexers.** The upgrade leaves indexer changelog tables empty and most indexers invalid: entries waiting in a
+  changelog are not processed. Cron's `indexer_reindex_all_invalid` then runs a full reindex; plan its load.
+- **Rollback.** The previous release runs on the converted tables, but its `setup:upgrade` would set every table
+  default back to utf8mb3 (columns stay utf8mb4): after a code rollback keep the upgrade command off, or restore.
 - **Converting big tables ahead of time.** On 2.4.7, a table that was already converted only gets its table default
   reset by `setup:upgrade`, with no column change. So big tables can be converted before the release window, with the
   exact `MODIFY` statements a 2.4.8 `setup:upgrade --dry-run=1` writes to `var/log/dry-run-installation.log`. Don't use
@@ -790,9 +817,9 @@ fix it by hand.
   plugins and any build step that copies old TinyMCE or jQuery files over `lib/web`.
 - [ ] **Indexers.** 2.4.8 switches **all indexers to "Update by Schedule" on upgrade**. Check
   `bin/magento indexer:show-mode`, especially for custom indexers.
-- [ ] **utf8mb4.** Size the rebuild (preflight check 9), read checks 10, 11 and 15 (index length, string foreign keys,
-  columns that are not `*_general_ci`: for those the conversion also changes how values compare), convert big tables
-  ahead of time (§8), and deploy with `GUARD_CHARSET=allow`. Replace `indexType="hash"` with `btree` in your `db_schema.xml` files (`db.schema.hash-index`).
+- [ ] **utf8mb4.** Size the rebuild (preflight check 9), read checks 10, 11, 15 and 16 (index length, string foreign keys,
+  columns that are not `*_general_ci`: for those the conversion also changes how values compare, rows that get too
+  wide), convert big tables ahead of time (§8), and deploy with `GUARD_CHARSET=allow`. Replace `indexType="hash"` with `btree` in your `db_schema.xml` files (`db.schema.hash-index`).
 - [ ] **Connection charset.** `SET NAMES utf8` in `initStatements`, or a generator that writes it at every start, brings
   utf8mb3 back (`m248.db.set-names-utf8`, `REPORT initStatements` in the infra report).
 - [ ] **2FA.** `twofactorauth/google/otp_window` is replaced by `leeway` (e.g. `config:set twofactorauth/google/leeway 29`).

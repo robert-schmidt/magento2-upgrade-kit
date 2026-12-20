@@ -206,3 +206,25 @@ JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_
 WHERE c.TABLE_SCHEMA = DATABASE() AND c.DATA_TYPE IN ('varchar', 'char', 'tinytext', 'text', 'mediumtext', 'longtext')
   AND c.COLLATION_NAME NOT IN ('utf8mb3_general_ci', 'utf8_general_ci', 'utf8mb4_general_ci')
 ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION;
+
+-- 16. Tables whose row would be over 65,535 bytes once their utf8mb3 varchar columns are utf8mb4 (4 bytes per character).
+--     Text/blob columns count as 12 bytes, other non-string columns as 8.
+--     why: the conversion of such a table fails with ERROR 1118 (Row size too large). A flat or grid index table of
+--     that width is not converted but re-created by its indexer, and fails at the next full reindex instead.
+SELECT '16 utf8mb4-row-too-large' AS chk, x.TABLE_NAME, x.utf8mb3_varchar_columns, x.bytes_now, x.bytes_after FROM (
+  SELECT c.TABLE_NAME,
+         SUM(c.DATA_TYPE IN ('varchar', 'char') AND c.CHARACTER_SET_NAME IN ('utf8mb3', 'utf8')) AS utf8mb3_varchar_columns,
+         SUM(CASE WHEN c.DATA_TYPE IN ('varchar', 'char', 'varbinary', 'binary') THEN c.CHARACTER_OCTET_LENGTH + 2
+                  WHEN c.DATA_TYPE LIKE '%text' OR c.DATA_TYPE LIKE '%blob' OR c.DATA_TYPE IN ('json', 'geometry') THEN 12
+                  ELSE 8 END) AS bytes_now,
+         SUM(CASE WHEN c.DATA_TYPE IN ('varchar', 'char') AND c.CHARACTER_SET_NAME IN ('utf8mb3', 'utf8') THEN c.CHARACTER_MAXIMUM_LENGTH * 4 + 2
+                  WHEN c.DATA_TYPE IN ('varchar', 'char', 'varbinary', 'binary') THEN c.CHARACTER_OCTET_LENGTH + 2
+                  WHEN c.DATA_TYPE LIKE '%text' OR c.DATA_TYPE LIKE '%blob' OR c.DATA_TYPE IN ('json', 'geometry') THEN 12
+                  ELSE 8 END) AS bytes_after
+  FROM information_schema.COLUMNS c
+  JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME AND t.TABLE_TYPE = 'BASE TABLE'
+  WHERE c.TABLE_SCHEMA = DATABASE()
+  GROUP BY c.TABLE_NAME
+) x
+WHERE x.bytes_after > 65535 AND x.utf8mb3_varchar_columns > 0
+ORDER BY x.bytes_after DESC;

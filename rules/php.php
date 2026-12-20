@@ -38,6 +38,13 @@ return [
          $proved = preg_match('/(?:\A|[;{}])\s*' . $v . '\s*=(?![=>])\s*(?:new\s+\\\\?Reflection(?:Property|Method)\s*' . $par
                  . '|' . $get . '(?:Property|Method)\s*(?=\(\s*[^\s)])' . $par . ')\s*;\s*(?:if\s*\(\s*' . $v . '\s*\)\s*[{:]?\s*)?\z/', $body)
              || preg_match('/\bforeach\s*\(\s*' . $get . '(?:Properties|Methods)\s*' . $par . '\s*as\s+(?:\$\w+\s*=>\s*)?' . $v . '\s*\)\s*[{:]?\s*\z/', $body)
+             // foreach ($list as $v) where $list is written once in this function, from getMethods()/getProperties(),
+             // and is never taken by reference
+             || (preg_match('/\bforeach\s*\(\s*(\$\w+)\s+as\s+(?:\$\w+\s*=>\s*)?' . $v . '\s*\)\s*[{:]?\s*\z/', $body, $f)
+                 && $f[1] !== '$this' && ($l = preg_quote($f[1], '/'))
+                 && preg_match_all('/' . $l . '\b\s*(?:(?:[-+*\/.%&|^]|\?\?|<<|>>)?=(?![=>])|\[|\+\+|--)|(?:\+\+|--|&)\s*' . $l . '\b|\bas\s+(?:\$\w+\s*=>\s*)?&?\s*' . $l . '\b|\b(?:list|extract|compact|eval|include|require)\b|\$\$/', $body) === 1
+                 && preg_match('/(?:\A|[;{}])\s*' . $l . '\s*=(?![=>])\s*' . $get . '(?:Properties|Methods)\s*' . $par . '\s*;/', $body)
+                 && !preg_match('/' . $l . '\b/', $head))
              || ($head !== '' && trim($body) === '' && preg_match('/(?<![\w|\\\\?])\\\\?Reflection(?:Property|Method)\s+' . $v . '\b(?!\s*=)/', $head));
          return $proved ? $at->dropStatement() : null;
      }],
