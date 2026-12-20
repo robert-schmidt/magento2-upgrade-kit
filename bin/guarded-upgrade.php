@@ -438,7 +438,9 @@ $judge = function (array $before, string $beforeFile, array $accepted) use ($sna
     }
     $fails = preg_grep('/^FAIL /', $verdict);
     $warns = count(preg_grep('/^WARN /', $verdict));
-    $out(sprintf('diff: %d FAIL, %d WARN, %d INFO (%s)', count($fails), $warns, count(preg_grep('/^INFO /', $verdict)), "$state/diff-$stamp.txt"));
+    $cs = count(preg_grep('/(?:charset|collation) .*=>/', $fails)); // what GUARD_CHARSET=allow would accept: say so, hundreds of such lines hide the others
+    $out(sprintf('diff: %d FAIL%s, %d WARN, %d INFO (%s)', count($fails), $cs ? " ($cs of them charset/collation only)" : '', $warns,
+        count(preg_grep('/^INFO /', $verdict)), "$state/diff-$stamp.txt"));
     return [$fails, $warns];
 };
 

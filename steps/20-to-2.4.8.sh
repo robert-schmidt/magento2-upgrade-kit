@@ -65,6 +65,8 @@ NEXT (manual, in this order):
       php $KIT/bin/db-snapshot.php diff before.json after.json   # must end with FAIL 0
     or all of it in one go, the way a container start script should run it:  bin/guarded-upgrade.php (README)
  3. Commit app/etc/config.php complete (new modules are written explicitly) before the image is built.
+    If your repository tracks files that composer deploys (setup/src, bin/magento, pub/*.php, ...): the update adds new
+    ones there too. They show as untracked in git status (e.g. setup/src/Magento/Setup/Console/CommandLoader.php): add them.
  4. Paste back any error you get; rules get extended.
 EOF
 finish_step
